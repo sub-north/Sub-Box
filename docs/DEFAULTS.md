@@ -38,6 +38,7 @@ These apply only when `launcher-config.json` does not exist yet or when a field 
 | `ultrawide` | `false` | `true` | Native 21:9 via bundled ultrawide patch (`LARP_ULTRAWIDE=1`) |
 | `perf_overlay` | `false` | `true` | FPS overlay available/visible by default (F9 toggles) |
 | `kept_mips_mb` | `None` (Auto) | `Some(2048)` | Matches `Subzki Quality` and the runtime's 16 GB+ recommendation |
+| `prepare_shaders_before_play` (pass 3) | (new field) | `true` for fresh profiles | Brief: shader preparation before play. Existing `launcher-config.json` files without the field load as `false` (manual preparation, previous behaviour) until enabled in Game & Paths; not marked dirty so they are not rewritten just for this field |
 
 Unchanged fresh defaults: `rt = "hardware"`, `dlss_preset = "default"` (K), `use_mfg_unlocker = true`, `allow_tearing = true`, `vsync = false`, `skip_intro = true`, `async_compute = true`, `subrender_workers = 0` (Auto), `lazy_pipelines = false`, `weather_fix = false`, `rain_fix = false`, `texture_policy = None`, `stream_budget = None`, `card_budget = None`.
 
