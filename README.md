@@ -18,6 +18,7 @@ src/                         main.ts, controls.ts, palette.ts, types.ts, CSS, as
 src-tauri/                   Tauri 2 Rust backend
   src/main.rs                commands + app setup
   src/builds.rs              local build registry (ZIP/folder import, SHA-256, activate, rollback, history)
+  src/presets.rs             editable Subzki performance presets + capability-aware apply/default profile
   src/session.rs             last-session record for the dashboard
   src/process.rs             process launcher, live logs, crash diagnosis, shader progress
   src/config.rs, settings.rs, bindings.rs, runtimes.rs, mods.rs, pcsetup.rs, migrate.rs, updater.rs, hardware.rs
@@ -46,13 +47,16 @@ cargo test --manifest-path crates/larp-modman/Cargo.toml
 
 `src-tauri/build.rs` reads `TEQUILA_BUILD_ID`/`SUB_BOX_BUILD_ID` and embeds `SUB-BOX-BUILD-ID:<id>;` in the executable. `SUB_BOX_UPDATE_REPO` (`owner/repo`) is optional at build time; when unset, update checks report that no update channel is configured.
 
-## What works (first pass)
+## What works
 
 - **Identity:** Sub-Box / Subzki naming, black/deep-purple default theme, chrome metallic S mark (SVG) and generated `icon.ico`, `dev.subbox.launcher` app identifier, GPL/attribution notice in PC Setup → About.
-- **Dashboard (Play):** hero status, Play / Prepare Shaders, quick settings, facts bar showing GPU, active build + integrity, game folder, runtime verification and the last recorded session.
-- **Builds tab (new):** import a local runtime build ZIP (safe extraction) or register a build folder; detects `subzki.exe` (then `tequila.exe`, `vodka.exe`, `larp.exe`), identifies builds by executable SHA-256 and records the source ZIP SHA-256; activate (re-verifies hash first), roll back to the previous build, forget registrations without deleting files, version history. Game folder, saves, settings and caches stay shared, so switching builds does not duplicate assets.
-- **Existing launcher features kept:** Settings (graphics/upscaling/keybinds/game/advanced, capability-aware gating for Series S and GPU vendor), Palette Studio, PC Setup checks (now including CPU AVX2 detection and NVIDIA `nvprofile` check), verified runtime downloads/import, mods manager, VODKA profile migration, save import, console with crash diagnosis, custom updater code (disabled without a configured channel).
+- **Dashboard (Play):** hero status, Play / Prepare Shaders, quick settings, performance presets panel, facts bar showing GPU, active build + integrity, game folder, runtime verification, applied profile and the last recorded session.
+- **Performance presets (pass 2):** editable Subzki Balanced, Subzki Quality (default target profile), Subzki Performance, Subzki Low Memory, Subzki Stability, Subzki Experimental, Series S, Series X and Custom. Apply writes real launcher fields and validated `settings.ini` overrides; edits persist in `launcher-config.json` (`presets.overrides`); GPU/Series S capability gates adapt DLSS-only fields with warnings; "Capture current as Custom" snapshots current launch fields and managed settings. See `docs/DEFAULTS.md` for the complete default/preset contract.
+- **Target-profile fresh defaults:** new profiles start at Series X, 3440×1440, ultrawide on, 2048 MB VRAM mip cache, FPS overlay visible, hardware RT, Preset K DLSS and MFG-Unlocker on. Existing `launcher-config.json` values are never overwritten by these defaults.
+- **Builds tab:** import a local runtime build ZIP (safe extraction) or register a build folder; detects `subzki.exe` (then `tequila.exe`, `vodka.exe`, `larp.exe`), identifies builds by executable SHA-256 and records the source ZIP SHA-256; activate (re-verifies hash first), roll back to the previous build, forget registrations without deleting files, version history. Game folder, saves, settings and caches stay shared, so switching builds does not duplicate assets.
+- **Opt-in Rain Fix:** `Rain Fix (opt-in, LARP_RAIN_FIX)` toggle in Game & Paths sends `LARP_RAIN_FIX=1` only when enabled (off by default); runtime schema synced with the Subzki runtime (`rain_fix` F10 override and DLSS Quality default).
+- **Existing launcher features kept:** Settings (graphics/upscaling/keybinds/game/advanced, capability-aware gating for Series S and GPU vendor), Palette Studio, PC Setup checks (including CPU AVX2 detection and NVIDIA `nvprofile` check), verified runtime downloads/import, mods manager, VODKA profile migration, save import, console with crash diagnosis, custom updater code (disabled without a configured channel).
 
 ## Not yet implemented
 
-See `../AUDIT.md` and `../STATUS.md` in the staging folder for the full gap matrix: editable performance preset list, per-build settings/config adapters, dependency/integrity repair beyond runtime SHA-256, channels/update previews, Keystone mod-loader integration and crash-triggered mod isolation, shader-cache fingerprinting/incremental warm-up, and F1 overlay configuration UI beyond existing overlay theme/flags.
+See `docs/DEFAULTS.md` and the staging folder's `../AUDIT.md`, `../STATUS.md`: per-build settings/config adapters, channels/update previews, dependency/integrity repair beyond runtime SHA-256, Keystone mod-loader integration and crash-triggered mod isolation, shader-cache fingerprinting/incremental warm-up/management, F1 overlay configuration UI beyond existing overlay theme/flags, save checkpoints, and automatic shader preparation before Play. Frame Warp stays F10/ini-only in the runtime schema (DLL not shipped) and is not set by presets.

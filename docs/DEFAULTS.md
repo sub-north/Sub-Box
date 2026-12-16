@@ -1,0 +1,103 @@
+# Sub-Box default profile and preset contract (pass 2)
+
+Recorded 2026-12-16 for the Sub-Box launcher (`staging/team/worker-subbox/sub-box/`). No performance claim is attached to any default or preset value. Target hardware from the workspace brief: Intel Core i9-14900KF, NVIDIA RTX 4070 Ti SUPER 16 GB, 32 GB DDR5, 3440×1440 21:9 180 Hz, native Windows, Direct3D 12.
+
+## 1. Reviewable default profile: `Subzki Quality`
+
+`Subzki Quality` (`presets.rs::builtin_presets`, id `subzki-quality`) is the designated default profile. It is editable like every other preset and is applied explicitly from **Play → Performance presets → Apply** (or via the existing "Apply Subzki Quality" callouts). Fresh profiles before any apply show the badge **Default profile** on `Subzki Quality` because their launcher defaults match its launch fields.
+
+| Field (source of truth) | `Subzki Quality` value | Notes |
+|---|---|---|
+| Launcher `launch.console` | `series-x` | Series X-quality profile |
+| Launcher `launch.keptMipsMb` | `2048` | `LARP_KEPT_MIPS_MB`; runtime README recommends 2048 MB on 16 GB+ GPUs |
+| Launcher `launch.perfOverlay` | `true` | F9 performance overlay starts visible; F9 still toggles it |
+| Launcher `launch.ultrawide` | not set by preset (fresh default `true`) | `LARP_ULTRAWIDE=1`, bundled VI-Ultrawide for native 21:9 |
+| Launcher `launch.resolution` | not set by preset (fresh default `3440x1440`) | `LARP_RESOLUTION`; display preference, kept out of presets |
+| Launcher `launch.rt` | `hardware` | Only supported RT path (`off` is migrated to `hardware` on load) |
+| Launcher `launch.dlssPreset` | `default` (Preset K) | |
+| Launcher `launch.useMfgUnlocker` | `true` | Needs Streamline + MFG-Unlocker runtimes installed from Runtimes |
+| Launcher `launch.subrenderWorkers` / `asyncCompute` | `0` (Auto) / `true` | |
+| Launcher `launch.vsync` / `allowTearing` | `false` / `true` | Lowest latency / VRR path (unchanged from before) |
+| Launcher `launch.rainFix` / `weatherFix` / `quadPrewarm` | `false` / `false` / `false` | Opt-in features stay off |
+| `settings.ini` `upscaler` | `dlss` | |
+| `settings.ini` `upscaler_mode` | `quality` | Matches Subzki runtime pass-1 Quality default (2/3 scale) |
+| `settings.ini` `frame_generation` / `frame_generator` | `2x` / `dlss` | Requires Streamline + MFG-Unlocker runtimes |
+| `settings.ini` `ray_reconstruction` | `off` | RR separately controlled, defaults off in runtime |
+| `settings.ini` `reflex` | `on` | |
+| `settings.ini` `texture_detail` | `full` | |
+| `settings.ini` `upscaler_sharpening`, `rain_fix`, `draw_scale`, `crowd_density`, `traffic_density` | `default` (runtime Auto) | Reset any prior overrides |
+
+## 2. Fresh defaults changed in `LaunchOptions::default()` (`src-tauri/src/config.rs:79-116`)
+
+These apply only when `launcher-config.json` does not exist yet or when a field is absent from an existing file.
+
+| Field | Old default | New default | Why |
+|---|---|---|---|
+| `console` | `series-s` | `series-x` | Brief: Series X-style quality; runtime CLI already defaults to Series X |
+| `resolution` | `default` (desktop) | `3440x1440` | Brief target 3440×1440; resolution `3440x1440` is a real option in the runtime settings schema |
+| `ultrawide` | `false` | `true` | Native 21:9 via bundled ultrawide patch (`LARP_ULTRAWIDE=1`) |
+| `perf_overlay` | `false` | `true` | FPS overlay available/visible by default (F9 toggles) |
+| `kept_mips_mb` | `None` (Auto) | `Some(2048)` | Matches `Subzki Quality` and the runtime's 16 GB+ recommendation |
+
+Unchanged fresh defaults: `rt = "hardware"`, `dlss_preset = "default"` (K), `use_mfg_unlocker = true`, `allow_tearing = true`, `vsync = false`, `skip_intro = true`, `async_compute = true`, `subrender_workers = 0` (Auto), `lazy_pipelines = false`, `weather_fix = false`, `rain_fix = false`, `texture_policy = None`, `stream_budget = None`, `card_budget = None`.
+
+## 3. What is not a launcher default (profile / runtime / session concerns)
+
+| Brief item | Where it lives | Status / reason |
+|---|---|---|
+| DLSS Quality + Frame Generation on + Reflex on | `settings.ini` via `Subzki Quality` preset | Not written automatically on fresh setup; applying the preset writes them (and reports GPU adaptation). Requires Streamline/MFG runtimes for DLSS FG |
+| 180 Hz where supported | Windows display refresh + title `frame_rate` Auto (`default`); `settings.ini` frame-rate choices are only 20/30/40/60 | No engine 180 Hz constant exists; launcher does not change monitor refresh and does not fake a 180 cap |
+| Fullscreen | `display_mode` title setting; runtime default borderless fullscreen, launcher leaves `display_mode` under user control | Not part of presets |
+| HDR | `settings.ini hdr`; display-dependent | Not forced |
+| Ray Reconstruction / Frame Warp | Runtime separate controls; Frame Warp is `ini_only` in the settings schema (F10, needs non-redistributable `nvngx_latewarp.dll`, not shipped) | Presets never write Frame Warp; Experimental documents it stays off |
+| Ray tracing on "where stable" | Launcher `rt = hardware`; stability is scene/hardware-dependent | Cannot be auto-verified offline; Sub-Box has no RT-off path |
+| Shader preparation before play | Explicit **Prepare Shaders** button (`prepare-shaders --pipelines` with `translate --pipelines` fallback) | Available and preserved; not automatic before Play in this pass |
+| Solo free roam | Session choice / title | Launcher does not control session mode |
+| Runtime-only memory/placement switches (`LARP_KEEP_GRAPHICS_PIPELINES`, `LARP_AUDIO_CORES`, `LARP_AUDIO_MMCSS`, `LARP_CORES`, `LARP_DRIVER_CACHE_TRIM`) | Runtime env defaults (`subzki/docs/SUBZKI_DEFAULTS.md`) | Not launcher fields; presets do not pretend to set them |
+| Native KBM | Existing bindings editor and native actions | Unchanged |
+
+## 4. Editable presets (all nine from the brief)
+
+Built-in catalog (`presets.rs:260`), in fixed order, each editable and persisted as an override in `launcher-config.json.presets.overrides[id]`:
+
+1. **Subzki Balanced** — Series X, DLSS Balanced, DLSS FG 2×, hardware RT, Reflex on, Auto VRAM mip cache.
+2. **Subzki Quality** — default target profile above.
+3. **Subzki Performance** — Series X, DLSS Performance, Reflex Boost, DLSS FG 2×, 2048 MB mip cache.
+4. **Subzki Low Memory** — Series S, DLSS Balanced, Texture Detail −2 levels, FG off, 512 MB mip cache, texture policy `vram`, draw scale 100%, crowd/traffic 65%. Does not change runtime pipeline retention (no launcher field exists for it; stated in preset description).
+5. **Subzki Stability** — Series X, DLSS Quality, FG off, MFG-Unlocker off, RR off, Auto workers/budgets; hardware RT stays on.
+6. **Subzki Experimental** — Series X, DLSS Quality, Reflex on, texture policy `full`, LOD quad prewarm, Rain Fix (`LARP_RAIN_FIX=1`), DLSS RR on (needs `nvngx_dlssd.dll`), 2048 MB mip cache. Descriptions state unverified/opt-in status; Frame Warp untouched.
+7. **Series S** — Series S, DLSS Balanced (Native/DLAA is gated), DLSS FG 2×, Auto budgets.
+8. **Series X** — Series X, DLSS Quality, DLSS FG 2×, hardware RT, Reflex on, Auto budgets.
+9. **Custom** — starts as a copy of Subzki Quality; editable name/fields; **Capture current as Custom** snapshots current launcher fields plus the 12 managed `settings.ini` keys.
+
+Managed launcher fields (`PresetLaunch`, `presets.rs:33`): `console`, `dlssPreset`, `rt`, `perfOverlay`, `vsync`, `allowTearing`, `subrenderWorkers`, `asyncCompute`, `lazyPipelines`, `keptMipsMb`, `streamBudget`, `cardBudget`, `texturePolicy`, `quadPrewarm`, `weatherFix`, `rainFix`, `dlssInt8`, `useMfgUnlocker`. Fields outside this list (paths, resolution, ultrawide, mipBias, controller, entitlements, custom MFG DLL) are never changed by presets.
+
+Managed `settings.ini` keys (`MANAGED_SETTING_KEYS`, `presets.rs:173`): `upscaler`, `upscaler_mode`, `upscaler_sharpening`, `frame_generation`, `frame_generator`, `ray_reconstruction`, `reflex`, `texture_detail`, `rain_fix`, `draw_scale`, `crowd_density`, `traffic_density`. Every key and value is validated against the runtime schema (`crates/larp-game/src/settings.rs`, synced with worker-subzki pass 2); launch-only and ini-only keys are rejected.
+
+### Applying a preset (`apply_preset`, `presets.rs:465-565`)
+
+1. Loads the effective preset (override or built-in).
+2. Capability adaptation (`adapt_preset_for_gpu`, `presets.rs:386`):
+   - GPU not detected as NVIDIA (or undetected): DLSS-only fields switch to FSR fallbacks (`upscaler dlss→fsr`, `frame_generator dlss→fsr`, `upscaler_mode native→quality`, `ray_reconstruction on→off`, DLSS preset default, DLSS INT8 off, MFG-Unlocker off) and a warning explains the Subzki runtime's NVIDIA-targeted path is unsupported on that GPU.
+   - Series S + `upscaler_mode=native` (e.g. edited Custom): switched to `quality` with a warning (mirrors the existing frontend gate).
+   - VRAM < 11 GB with a Series X-class preset: advisory warning only (no silent downgrade).
+3. If `paths.dataDir` is set, writes the preset's `settings.ini` keys atomically preserving comments (`settings::save`); if not set, launch fields still apply but `settings.ini` is not written and the warning/notice says so.
+4. Applies managed launch fields, sets `presets.activeId`, validates and atomically saves `launcher-config.json`.
+
+`save_preset` validates and persists an override; `reset_preset` removes the override; `capture_custom_preset` snapshots current state into Custom. All newcomer state is validated by `Config::validate` (`presets::validate_presets`).
+
+## 5. File compatibility and migration path
+
+- **Existing `launcher-config.json` values are never overwritten by the new defaults.** `Config::load` deserializes saved values; serde `#[serde(default)]` only fills fields missing from the file (e.g. old files without `rainFix` get `false`, without `presets` get empty overrides and `activeId: null`). No dirty flag is set by the new fields, so the file is not rewritten on load. Existing upstream one-time migrations still behave as before (`workersReviewed` review, `rt off→hardware`, legacy runtime exe name migration).
+- **Old profiles stay as the user left them** (e.g. `console: series-s`, `resolution: default`, `perfOverlay: false`) until the user chooses a preset or edits the fields. The new `Subzki Quality` preset is available to apply at any time; it is not auto-applied to existing profiles.
+- **Theme:** legacy `sunset`/`ember` values still validate; the UI resolves them to the Sub-Box default palette (unchanged from pass 1).
+- **Revert buttons / Reset to default** in Settings now reset to the new fresh defaults (`LaunchOptions::default()`) because that is what the launcher reports as `defaultLaunch`.
+- **Runtime schema sync:** `crates/larp-game/src/settings.rs` was updated to worker-subzki's pass-2 version (SHA-256 `f276570a261469b6764127a6ca8548dcc304581ccdc91f4a78fa33bc3027b825`): `upscaler_mode` layer default `quality`, new `rain_fix` live override setting (`default` follows `LARP_RAIN_FIX`; F10). Launcher README/docs updated; provenance in `../PROVENANCE.md`.
+- **Opt-in Rain Fix:** new `LaunchOptions.rainFix` (default `false`) → `LARP_RAIN_FIX=1` only when enabled; managed env key so it is cleared otherwise. Runtime only activates it on title builds it recognises; F10 override remains runtime-side.
+- **Rollback of this pass:** revert commit `87db1ae` (code) or run `git revert`; no config file schema break because unknown `presets`/`rainFix` fields are ignored by older builds? (serde in older build would reject unknown fields only if deny_unknown_fields — Config has `#[serde(default)]` without deny, so older builds ignore them.)
+
+## 6. Open naming contract (recorded for coordinator)
+
+- Runtime binary target remains `tequila.exe` (CLI name `subzki`, build marker `SUBZKI-BUILD-ID`); Sub-Box discovery prefers `subzki.exe`, then `tequila.exe`, `vodka.exe`, `larp.exe`.
+- Environment variables remain `LARP_*` (`LARP_RAIN_FIX`, `LARP_KEEP_MIPS_MB`, `LARP_OVERLAY_THEME`, etc.); launcher config field stays `larpExe`; data directory default/contract remains `%LOCALAPPDATA%\larp` (`7952987A\settings.ini`, saves) when not using the launcher profile data dir.
+- Sub-Box app identity: `sub-box-launcher.exe` (Cargo/package), product `Sub-Box`, identifier `dev.subbox.launcher`, config dir `%APPDATA%\dev.subbox.launcher` (or portable `launcher-config.json`), launcher profile data folder fallback `base/data`.

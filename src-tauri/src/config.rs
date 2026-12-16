@@ -83,7 +83,7 @@ impl Default for LaunchOptions {
     /// hardware: RTX 4070 Ti SUPER 16 GB, 3440x1440 21:9, Series X-style
     /// quality). Existing `launcher-config.json` values are never replaced by
     /// these defaults; they only fill fields absent from a file or a fresh
-    /// profile. See `docs/DEFAULTS.md` in the staging folder.
+    /// profile. See `docs/DEFAULTS.md` in this repository.
     fn default() -> Self {
         Self {
             console: "series-x".into(),
