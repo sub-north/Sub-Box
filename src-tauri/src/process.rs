@@ -314,6 +314,7 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_VSYNC",
     "LARP_ASYNC_COMPUTE",
     "LARP_WEATHER_FIX",
+    "LARP_RAIN_FIX",
     "LARP_DS_TRIGGERS",
     "LARP_DS_HAPTICS",
     "LARP_DS_TRIGGER_STRENGTH",
@@ -536,6 +537,11 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     }
     if launch.weather_fix {
         child.env("LARP_WEATHER_FIX", "1");
+    }
+    // Opt-in Subzki runtime Rain Fix (VODKA 0.7.4 port). Off by default; F10's
+    // settings.ini override follows the launcher when LARP_RAIN_FIX is unset.
+    if launch.rain_fix {
+        child.env("LARP_RAIN_FIX", "1");
     }
     // DualSense: left unset when on, so they turn on only while a PlayStation
     // pad is connected (`1` would force the PS5 rumble curve on Xbox pads too).
@@ -1258,6 +1264,35 @@ mod tests {
             env[std::ffi::OsStr::new("LARP_DLSS_INT8_DIR")],
             Some(runtime.as_os_str())
         );
+    }
+
+    #[test]
+    fn rain_fix_env_is_opt_in_and_managed() {
+        use std::ffi::OsStr;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("shader-replace")).unwrap();
+        fs::write(root.join(GAME_EXE), b"exe").unwrap();
+        let mut config = Config {
+            paths: config::Paths {
+                game_dir: root.to_owned(),
+                larp_exe: root.join("subzki.exe"),
+                data_dir: root.join("data"),
+                cache_dir: root.join("cache"),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(is_managed_larp_env("LARP_RAIN_FIX"));
+        assert!(!config.launch.rain_fix, "Rain Fix must default to opt-in/off");
+        let child = prepare_command(&config, root, Kind::Play).unwrap();
+        let vars: std::collections::HashMap<_, _> = child.get_envs().collect();
+        assert!(vars.get(OsStr::new("LARP_RAIN_FIX")).copied().flatten().is_none());
+
+        config.launch.rain_fix = true;
+        let child = prepare_command(&config, root, Kind::Play).unwrap();
+        let vars: std::collections::HashMap<_, _> = child.get_envs().collect();
+        assert_eq!(vars[OsStr::new("LARP_RAIN_FIX")], Some(OsStr::new("1")));
     }
 
     #[test]

@@ -62,6 +62,7 @@ export interface LaunchOptions {
   vsync: boolean
   asyncCompute: boolean
   weatherFix: boolean
+  rainFix: boolean
   dsTriggers: boolean
   dsTriggerStrength: string
   dsLightbar: string
@@ -80,6 +81,56 @@ export interface Config {
   paths: Paths
   launch: LaunchOptions
   theme: Theme
+  presets: PresetsConfig
+}
+
+/** Editable performance preset launch fields (backend `PresetLaunch`). */
+export interface PresetLaunch {
+  console: string | null
+  dlssPreset: string | null
+  rt: string | null
+  perfOverlay: boolean | null
+  vsync: boolean | null
+  allowTearing: boolean | null
+  subrenderWorkers: number | null
+  asyncCompute: boolean | null
+  lazyPipelines: boolean | null
+  keptMipsMb: number | null
+  streamBudget: number | null
+  cardBudget: number | null
+  texturePolicy: string | null
+  quadPrewarm: boolean | null
+  weatherFix: boolean | null
+  rainFix: boolean | null
+  dlssInt8: string | null
+  useMfgUnlocker: boolean | null
+}
+
+export interface PerformancePreset {
+  id: string
+  name: string
+  description: string
+  launch: PresetLaunch
+  settings: Record<string, string>
+}
+
+export interface PresetsConfig {
+  overrides: Record<string, PerformancePreset>
+  activeId: string | null
+}
+
+export interface ApplyPresetOutcome {
+  presets: PerformancePreset[]
+  config: Config
+  appliedId: string
+  settings: Values
+  warnings: string[]
+  settingsWritten: boolean
+}
+
+export interface PresetUpdate {
+  presets: PerformancePreset[]
+  config: Config
 }
 
 export interface Definition {
@@ -100,6 +151,7 @@ export interface Bootstrap {
   definitions: Definition[]
   notice: string | null
   lastSession: LastSession | null
+  presets: PerformancePreset[]
 }
 
 export interface LastSession {

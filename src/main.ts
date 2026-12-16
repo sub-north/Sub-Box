@@ -48,6 +48,7 @@ import {
 } from './palette'
 import type {
   ActivateOutcome,
+  ApplyPresetOutcome,
   AutoCenterMode,
   Bindings,
   BindingsPayload,
@@ -66,7 +67,10 @@ import type {
   Package,
   PathCheckState,
   Paths,
+  PerformancePreset,
   PresetId,
+  PresetLaunch,
+  PresetUpdate,
   ProcessKind,
   ProcessStatus,
   PromptStyle,
@@ -161,6 +165,10 @@ let buildState: BuildState | undefined
 let buildsError: string | undefined
 let buildsBusy = false
 let buildsRequest = 0
+let presets: PerformancePreset[] = []
+let presetEditing: string | null = null
+let presetDraft: PerformancePreset | null = null
+let presetBusy = false
 /** A picked file that would replace an installed mod, waiting for confirmation. */
 let modReplace: string | undefined
 let settingsRequest = 0
@@ -1156,7 +1164,7 @@ function renderMfgBannerOnPlay(): string {
         <div class="mfg-inline-actions">
           ${
             !usingDlssFg
-              ? `<button type="button" class="btn sm" data-action="apply-best-preset">Enable DLSS FG 2×</button>`
+              ? `<button type="button" class="btn sm" data-action="apply-best-preset">Apply Subzki Quality</button>`
               : ''
           }
           <label class="switch" title="Toggle built-in MFG-Unlocker">
@@ -1302,6 +1310,10 @@ function renderFactsBarInner(): string {
       ? 'Runtime not registered'
       : 'No runtime selected'
   const buildTitle = activeBuild ? activeBuild.exePath : config.paths.larpExe || 'Choose a runtime executable'
+  const appliedPresetId = config.presets?.activeId ?? null
+  const appliedPresetName = appliedPresetId
+    ? presets.find(preset => preset.id === appliedPresetId)?.name ?? appliedPresetId
+    : 'Subzki Quality (default)'
   const last = boot?.lastSession ?? null
   const lastLabel = last
     ? `Last ${last.kind === 'play' ? 'session' : last.kind === 'shaders' ? 'shader prep' : 'NV profile'}: ${last.failed ? 'failed' : 'ok'} · ${new Date(last.finishedAt * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
@@ -1324,6 +1336,10 @@ function renderFactsBarInner(): string {
     <button type="button" class="fact-item clickable" data-tab="Runtimes">
       <span class="dot ${!runtimesChecked ? 'hollow' : rtOk ? 'ok' : 'warn'}"></span>
       <span>${esc(rtLabel)}</span>
+    </button>
+    <button type="button" class="fact-item clickable" data-scroll-presets="true" title="Performance presets">
+      <span class="dot ok"></span>
+      <span>Profile: ${esc(appliedPresetName)}</span>
     </button>
     <button type="button" class="fact-item clickable" data-tab="Console" title="${esc(last?.message ?? 'Run Play or Prepare Shaders to record a session')}">
       <span class="dot ${last ? (last.failed ? 'danger' : 'ok') : 'hollow'}"></span>
@@ -1384,6 +1400,8 @@ function renderPlay(): string {
             <div class="shader-counter"><dt>Elapsed</dt><dd id="shader-c-elapsed">00:00</dd></div>
           </dl>
         </div>
+
+      ${renderPresetsSection()}
 
       <section class="quick-card" aria-label="Quick graphics settings">
         <div class="section-head">
@@ -1639,7 +1657,7 @@ function renderUpscalingCallout(): string {
           </p>
         </div>
         <div class="callout-actions">
-          <button type="button" class="btn sm primary" data-action="apply-best-preset">Apply FSR 2× Setup</button>
+          <button type="button" class="btn sm primary" data-action="apply-best-preset">Apply Subzki Quality (FSR fallback)</button>
         </div>
       </div>`
   }
@@ -1659,7 +1677,7 @@ function renderUpscalingCallout(): string {
             ? `<button type="button" class="btn sm primary" data-action="install-dlss-fg">${icons.download}<span>Install DLSS FG + MFG</span></button>`
             : ''
         }
-        <button type="button" class="btn sm ${needsInstall ? '' : 'primary'}" data-action="apply-best-preset">Apply Best RTX Setup</button>
+        <button type="button" class="btn sm ${needsInstall ? '' : 'primary'}" data-action="apply-best-preset">Apply Subzki Quality</button>
       </div>
     </div>`
 }
@@ -3616,34 +3634,208 @@ function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: ke
   setLaunchOptionValue(key, value)
 }
 
-function applyBestPreset(): void {
-  const nvidia = isNvidiaGpu()
-  if (nvidia) {
-    config.launch.useMfgUnlocker = true
-    void saveConfig('MFG-Unlocker: On').catch(() => undefined)
-    pendingSettingWrites.upscaler = 'dlss'
-    pendingSettingWrites.upscaler_mode = 'quality'
-    pendingSettingWrites.frame_generation = '2x'
-    pendingSettingWrites.frame_generator = 'dlss'
-    pendingSettingWrites.reflex = 'on'
-    values.upscaler = 'dlss'
-    values.upscaler_mode = 'quality'
-    values.frame_generation = '2x'
-    values.frame_generator = 'dlss'
-    values.reflex = 'on'
-    void flushSettingWrites('DLSS Quality + DLSS FG 2× + Reflex')
-  } else {
-    pendingSettingWrites.upscaler = 'fsr'
-    pendingSettingWrites.upscaler_mode = 'quality'
-    pendingSettingWrites.frame_generation = '2x'
-    pendingSettingWrites.frame_generator = 'fsr'
-    values.upscaler = 'fsr'
-    values.upscaler_mode = 'quality'
-    values.frame_generation = '2x'
-    values.frame_generator = 'fsr'
-    void flushSettingWrites('FSR Quality + FSR FG 2×')
+const PRESET_SETTING_KEYS = [
+  'upscaler',
+  'upscaler_mode',
+  'upscaler_sharpening',
+  'frame_generation',
+  'frame_generator',
+  'ray_reconstruction',
+  'reflex',
+  'texture_detail',
+  'rain_fix',
+  'draw_scale',
+  'crowd_density',
+  'traffic_density',
+]
+
+function presetSelectHtml(attr: 'launch' | 'setting', field: string, current: string, options: [string, string][]): string {
+  const dataAttr = attr === 'launch' ? `data-preset-launch="${esc(field)}"` : `data-preset-setting="${esc(field)}"`
+  return `<div class="select-wrap"><select class="select-native" ${dataAttr}>${options
+    .map(([value, label]) => `<option value="${esc(value)}"${current === value ? ' selected' : ''}>${esc(label)}</option>`)
+    .join('')}</select><span class="select-chevron">${icons.chevron}</span></div>`
+}
+
+function presetToggleHtml(field: keyof PresetLaunch, label: string, checked: boolean): string {
+  return `<label class="preset-toggle"><span>${esc(label)}</span><span class="switch"><input type="checkbox" data-preset-launch="${esc(field)}"${checked ? ' checked' : ''}><span class="switch-track"></span></span></label>`
+}
+
+function renderPresetEditor(preset: PerformancePreset): string {
+  const d = presetDraft && presetDraft.id === preset.id ? presetDraft : preset
+  const launch = d.launch
+  const dlssPresetOpts: [string, string][] = [
+    ['default', 'Default (K)'],
+    ['M', 'M'],
+    ['L', 'L'],
+    ['K', 'K'],
+    ['J', 'J'],
+    ['E', 'E'],
+    ['D', 'D'],
+    ['C', 'C'],
+    ['B', 'B'],
+    ['A', 'A'],
+  ]
+  const workerOpts: [string, string][] = [['0', 'Auto'], ['5', '5'], ['6', '6'], ['7', '7'], ['8', '8']]
+  const int8Opts: [string, string][] = [
+    ['off', 'Off (Stock FP16)'],
+    ['auto-precision', 'Auto · Precision (INT8)'],
+    ['auto-performance', 'Auto · Performance (INT8 2:4)'],
+    ['m-int8', 'Preset M · Precision (INT8)'],
+    ['m-perf', 'Preset M · Performance (INT8 2:4)'],
+    ['l-int8', 'Preset L · Precision (INT8)'],
+    ['l-perf', 'Preset L · Performance (INT8 2:4)'],
+  ]
+  const settingOptions = (key: string): [string, string][] => {
+    const def = definitions.get(key)
+    const opts: [string, string][] = [['default', 'Runtime default (Auto)']]
+    const choices = def?.choices?.length ? def.choices : [d.settings[key] ?? 'default']
+    for (const choice of choices) {
+      if (choice !== 'default') opts.push([choice, formatChoiceLabel(choice)])
+    }
+    return opts
   }
-  refreshSettingsViewPreservingFocus()
+  const settingValue = (key: string) => d.settings[key] ?? 'default'
+  return `
+    <div class="preset-editor" id="preset-editor">
+      <div class="preset-editor-head">
+        <span class="card-title">Edit preset${d.id === 'custom' ? ' · Custom' : ` · ${esc(d.name)}`}</span>
+        <span class="runtime-tag">Real launcher fields and settings.ini keys only</span>
+      </div>
+      <div class="preset-form-grid">
+        <label class="preset-field">Preset name
+          <input class="input" type="text" maxlength="60" data-preset-field="name" value="${esc(d.name)}"${d.id === 'custom' ? '' : ' disabled'} title="${d.id === 'custom' ? '' : 'Built-in preset names stay fixed; edit its fields instead.'}">
+        </label>
+        <label class="preset-field is-wide">Description
+          <input class="input" type="text" maxlength="500" data-preset-field="description" value="${esc(d.description)}">
+        </label>
+      </div>
+      <div class="preset-subhead">Launcher launch options</div>
+      <div class="preset-form-grid">
+        <label class="preset-field">Console profile
+          ${presetSelectHtml('launch', 'console', launch.console ?? '', [['series-x', 'Series X'], ['series-s', 'Series S']])}
+        </label>
+        <label class="preset-field">DLSS render preset
+          ${presetSelectHtml('launch', 'dlssPreset', launch.dlssPreset ?? 'default', dlssPresetOpts)}
+        </label>
+        <label class="preset-field">Subrender workers
+          ${presetSelectHtml('launch', 'subrenderWorkers', String(launch.subrenderWorkers ?? 0), workerOpts)}
+        </label>
+        <label class="preset-field">Texture streaming policy
+          ${presetSelectHtml('launch', 'texturePolicy', launch.texturePolicy ?? '', [['', 'Auto (runtime default)'], ['vram', 'vram'], ['full', 'full (experimental)']])}
+        </label>
+        <label class="preset-field">DLSS INT8 (RTX 20/30)
+          ${presetSelectHtml('launch', 'dlssInt8', launch.dlssInt8 ?? 'off', int8Opts)}
+        </label>
+        <label class="preset-field">VRAM mip cache (MB, empty = Auto)
+          <input class="input" type="number" min="1" step="1" data-preset-launch="keptMipsMb" value="${launch.keptMipsMb ?? ''}" placeholder="Auto">
+        </label>
+        <label class="preset-field">Stream budget (MB, empty = Auto)
+          <input class="input" type="number" min="1" step="1" data-preset-launch="streamBudget" value="${launch.streamBudget ?? ''}" placeholder="Auto">
+        </label>
+        <label class="preset-field">Card VRAM budget (MB, empty = Auto)
+          <input class="input" type="number" min="1" step="1" data-preset-launch="cardBudget" value="${launch.cardBudget ?? ''}" placeholder="Auto">
+        </label>
+      </div>
+      <div class="preset-toggle-grid">
+        ${presetToggleHtml('perfOverlay', 'FPS overlay on start (F9)', !!launch.perfOverlay)}
+        ${presetToggleHtml('useMfgUnlocker', 'MFG-Unlocker (DLSS FG on RTX 20/30/40)', !!launch.useMfgUnlocker)}
+        ${presetToggleHtml('asyncCompute', 'Async compute queue', !!launch.asyncCompute)}
+        ${presetToggleHtml('lazyPipelines', 'Lazy pipeline compilation', !!launch.lazyPipelines)}
+        ${presetToggleHtml('allowTearing', 'Allow tearing (VRR)', !!launch.allowTearing)}
+        ${presetToggleHtml('vsync', 'VSync', !!launch.vsync)}
+        ${presetToggleHtml('quadPrewarm', 'LOD quad prewarm (experimental)', !!launch.quadPrewarm)}
+        ${presetToggleHtml('weatherFix', 'Dynamic Weather Fix (experimental)', !!launch.weatherFix)}
+        ${presetToggleHtml('rainFix', 'Rain Fix (opt-in, LARP_RAIN_FIX)', !!launch.rainFix)}
+      </div>
+      <p class="preset-note">Ray tracing: hardware RT only (Sub-Box has no supported RT-off path). Frame Warp is F10/ini-only in the runtime schema and is not set by presets. Resolution, ultrawide, HDR and display refresh remain display preferences in Quick settings.</p>
+      <div class="preset-subhead">Runtime settings.ini</div>
+      <div class="preset-form-grid">
+        ${PRESET_SETTING_KEYS.map(
+          key => `<label class="preset-field">${esc(definitions.get(key)?.label ?? key)}
+            ${presetSelectHtml('setting', key, settingValue(key), settingOptions(key))}
+          </label>`,
+        ).join('')}
+      </div>
+      <div class="preset-editor-actions">
+        <button type="button" class="btn sm primary" data-action="preset-save" data-preset-id="${esc(d.id)}"${presetBusy ? ' disabled' : ''}>${icons.check}<span>Save preset</span></button>
+        <button type="button" class="btn sm ghost" data-action="preset-cancel">Cancel</button>
+        ${config.presets.overrides[d.id] ? `<button type="button" class="btn sm" data-action="preset-reset" data-preset-id="${esc(d.id)}"${presetBusy ? ' disabled' : ''}>Reset to built-in</button>` : ''}
+      </div>
+    </div>`
+}
+
+function renderPresetsSection(): string {
+  if (!presets.length) return ''
+  const busy = presetBusy || isBusyProcess() || runtimeBusy
+  const activeId = config.presets?.activeId ?? null
+  const activeName = activeId ? presets.find(preset => preset.id === activeId)?.name ?? activeId : 'Default profile · Subzki Quality'
+  const cards = presets
+    .map(preset => {
+      const edited = Boolean(config.presets?.overrides?.[preset.id])
+      const applied = activeId === preset.id
+      const isDefault = activeId === null && preset.id === 'subzki-quality'
+      const tags = [
+        applied ? '<span class="runtime-tag setup-tag-ok">Last applied</span>' : '',
+        isDefault ? '<span class="runtime-tag setup-tag-ok">Default profile</span>' : '',
+        edited ? '<span class="runtime-tag">Edited</span>' : '',
+        preset.id === 'subzki-experimental' ? '<span class="runtime-tag setup-tag-warn">Experimental</span>' : '',
+        preset.id === 'custom' ? '<span class="runtime-tag">User preset</span>' : '',
+      ]
+        .filter(Boolean)
+        .join('')
+      return `<article class="preset-item${applied ? ' is-applied' : ''}">
+        <div class="preset-head">
+          <span class="preset-name">${esc(preset.name)}</span>
+          ${tags}
+        </div>
+        <p class="preset-desc">${esc(preset.description)}</p>
+        <div class="preset-actions">
+          <button type="button" class="btn sm primary" data-action="preset-apply" data-preset-id="${esc(preset.id)}"${busy ? ' disabled' : ''} title="Apply this preset to the launcher config and settings.ini">${icons.play}<span>Apply</span></button>
+          <button type="button" class="btn sm" data-action="preset-edit" data-preset-id="${esc(preset.id)}"${busy ? ' disabled' : ''}>Edit</button>
+          ${edited ? `<button type="button" class="btn sm ghost" data-action="preset-reset" data-preset-id="${esc(preset.id)}"${busy ? ' disabled' : ''}>Reset</button>` : ''}
+        </div>
+      </article>`
+    })
+    .join('')
+  const editing = presetEditing ? presetDraft ?? presets.find(preset => preset.id === presetEditing) ?? null : null
+  return `
+    <section class="quick-card presets-panel" id="presets-section" aria-label="Performance presets">
+      <div class="section-head">
+        <h2 class="section-title">Performance presets</h2>
+        <span class="preset-active-label">${esc(activeName)}</span>
+        <button type="button" class="btn sm" data-action="preset-capture-custom"${busy ? ' disabled' : ''} title="Snapshot the current launcher fields and settings.ini values into Custom">Capture current as Custom</button>
+      </div>
+      <p class="preset-intro">Editable Subzki profiles wired to real launcher fields and settings.ini keys. Capability gates adapt DLSS-only fields on non-NVIDIA GPUs, enforce the Series S Native/DLAA gate and report every adaptation; no performance is promised.</p>
+      <div class="preset-grid">${cards}</div>
+      ${editing ? renderPresetEditor(editing) : ''}
+    </section>`
+}
+
+async function applyPreset(id: string): Promise<void> {
+  if (presetBusy || isBusyProcess() || runtimeBusy) return
+  presetBusy = true
+  updateChrome()
+  try {
+    const outcome = await invoke<ApplyPresetOutcome>('apply_preset', { config, id })
+    config = outcome.config
+    presets = outcome.presets
+    if (outcome.settingsWritten) values = outcome.settings
+    const name = presets.find(preset => preset.id === id)?.name ?? id
+    const lines = [`Applied ${name}.`]
+    if (outcome.warnings.length) lines.push(...outcome.warnings)
+    setNotice(lines.join('\n'), !outcome.settingsWritten)
+  } catch (error) {
+    setNotice(error, true)
+  } finally {
+    presetBusy = false
+    if (tab === 'Play') renderPane()
+    else if (tab === 'Settings') refreshSettingsViewPreservingFocus()
+    updateChrome()
+  }
+}
+
+async function applyBestPreset(): Promise<void> {
+  await applyPreset('subzki-quality')
 }
 
 async function resetActiveSettingsTab(): Promise<void> {
@@ -4322,14 +4514,100 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       break
     }
     case 'apply-best-preset':
-      applyBestPreset()
+      await applyBestPreset()
       break
     case 'install-dlss-fg': {
       const stack = dlssFgStackState()
       const toInstall = stack.missingIds.length ? stack.missingIds : ['streamline', 'mfg']
       await installRuntimeIds(toInstall)
       if (isNvidiaGpu()) {
-        applyBestPreset()
+        await applyBestPreset()
+      }
+      break
+    }
+    case 'preset-apply': {
+      const id = triggerBtn?.dataset.presetId ?? ''
+      if (id) await applyPreset(id)
+      break
+    }
+    case 'preset-edit': {
+      const id = triggerBtn?.dataset.presetId ?? ''
+      const found = presets.find(preset => preset.id === id)
+      if (!found) break
+      presetEditing = id
+      presetDraft = JSON.parse(JSON.stringify(found)) as PerformancePreset
+      if (tab === 'Play') renderPane()
+      break
+    }
+    case 'preset-cancel':
+      presetEditing = null
+      presetDraft = null
+      if (tab === 'Play') renderPane()
+      break
+    case 'preset-save': {
+      if (!presetDraft || presetBusy) break
+      presetBusy = true
+      updateChrome()
+      try {
+        const savedName = presetDraft.name || 'preset'
+        const update = await invoke<PresetUpdate>('save_preset', { config, preset: presetDraft })
+        config = update.config
+        presets = update.presets
+        presetEditing = null
+        presetDraft = null
+        setNotice(`Saved preset "${savedName}". Apply it to write its fields to the launcher and settings.ini.`)
+      } catch (error) {
+        setNotice(error, true)
+      } finally {
+        presetBusy = false
+        if (tab === 'Play') renderPane()
+        updateChrome()
+      }
+      break
+    }
+    case 'preset-reset': {
+      const id = triggerBtn?.dataset.presetId ?? ''
+      if (!id || presetBusy) break
+      presetBusy = true
+      updateChrome()
+      try {
+        const update = await invoke<PresetUpdate>('reset_preset', { config, id })
+        config = update.config
+        presets = update.presets
+        if (presetEditing === id) {
+          presetEditing = null
+          presetDraft = null
+        }
+        setNotice('Preset reset to its built-in values.')
+      } catch (error) {
+        setNotice(error, true)
+      } finally {
+        presetBusy = false
+        if (tab === 'Play') renderPane()
+        updateChrome()
+      }
+      break
+    }
+    case 'preset-capture-custom': {
+      if (presetBusy || isBusyProcess() || runtimeBusy) break
+      presetBusy = true
+      updateChrome()
+      try {
+        const update = await invoke<PresetUpdate>('capture_custom_preset', { config })
+        config = update.config
+        presets = update.presets
+        const custom = presets.find(preset => preset.id === 'custom')
+        if (custom) {
+          presetEditing = 'custom'
+          presetDraft = JSON.parse(JSON.stringify(custom)) as PerformancePreset
+        }
+        setNotice('Captured the current launcher fields and settings.ini values into Custom.')
+      } catch (error) {
+        setNotice(error, true)
+      } finally {
+        presetBusy = false
+        if (tab === 'Play') renderPane()
+        updateChrome()
       }
       break
     }
@@ -4691,6 +4969,8 @@ function wireEvents(): void {
         drawSettingsTabContent()
         void persistBindings('Vehicle auto-center saved')
         return
+      } else if (button.dataset.scrollPresets) {
+        el('presets-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
       } else if (button.dataset.jumpSettings) {
         capturingBind = null
         settingsTab = button.dataset.jumpSettings as SettingsTab
@@ -4811,6 +5091,27 @@ function wireEvents(): void {
         target.value = resolved[token]
         target.removeAttribute('aria-invalid')
       }
+    } else if (target.dataset.presetField && presetDraft) {
+      if (target.dataset.presetField === 'name') presetDraft.name = target.value
+      else if (target.dataset.presetField === 'description') presetDraft.description = target.value
+    } else if (target.dataset.presetLaunch && presetDraft) {
+      const key = target.dataset.presetLaunch as keyof PresetLaunch
+      const input = target as HTMLInputElement | HTMLSelectElement
+      if (input instanceof HTMLInputElement && input.type === 'checkbox') {
+        ;(presetDraft.launch as unknown as Record<string, unknown>)[key] = input.checked
+      } else if (key === 'subrenderWorkers') {
+        presetDraft.launch.subrenderWorkers = Number(input.value)
+      } else if (key === 'keptMipsMb' || key === 'streamBudget' || key === 'cardBudget') {
+        const raw = input.value.trim()
+        const parsed = raw === '' ? null : Number(raw)
+        presetDraft.launch[key] = parsed != null && Number.isFinite(parsed) ? parsed : null
+      } else if (key === 'texturePolicy') {
+        presetDraft.launch.texturePolicy = input.value === '' ? null : input.value
+      } else if (key === 'console' || key === 'dlssPreset' || key === 'rt' || key === 'dlssInt8') {
+        presetDraft.launch[key] = input.value
+      }
+    } else if (target.dataset.presetSetting && presetDraft) {
+      presetDraft.settings[target.dataset.presetSetting] = target.value
     }
   })
 
@@ -5204,6 +5505,7 @@ async function main(): Promise<void> {
   boot = await invoke<Bootstrap>('bootstrap')
   config = boot.config
   definitions = new Map(boot.definitions.map(def => [def.key, def]))
+  presets = boot.presets ?? []
 
   await Promise.all([
     listen<ProcessStatus>('process-status', ({ payload }) => {

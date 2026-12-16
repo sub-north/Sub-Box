@@ -67,6 +67,8 @@ pub struct LaunchOptions {
     pub vsync: bool,
     pub async_compute: bool,
     pub weather_fix: bool,
+    /// Opt-in runtime Rain Fix (`LARP_RAIN_FIX=1`, VODKA 0.7.4 port in Subzki).
+    pub rain_fix: bool,
     pub ds_triggers: bool,
     pub ds_trigger_strength: String,
     pub ds_lightbar: String,
@@ -77,14 +79,19 @@ pub struct LaunchOptions {
 }
 
 impl Default for LaunchOptions {
+    /// Fresh-profile defaults for the brief's target experience (target
+    /// hardware: RTX 4070 Ti SUPER 16 GB, 3440x1440 21:9, Series X-style
+    /// quality). Existing `launcher-config.json` values are never replaced by
+    /// these defaults; they only fill fields absent from a file or a fresh
+    /// profile. See `docs/DEFAULTS.md` in the staging folder.
     fn default() -> Self {
         Self {
-            console: "series-s".into(),
-            resolution: DEFAULT.into(),
+            console: "series-x".into(),
+            resolution: "3440x1440".into(),
             skip_intro: true,
             stream_budget: None,
             card_budget: None,
-            kept_mips_mb: None,
+            kept_mips_mb: Some(2048),
             texture_policy: None,
             quad_prewarm: false,
             rain_barriers: None,
@@ -97,12 +104,13 @@ impl Default for LaunchOptions {
             subrender_workers: 0, // Auto. Keep explicit 5..=8 choices in existing profiles.
             workers_reviewed: true,
             lazy_pipelines: false,
-            perf_overlay: false,
-            ultrawide: false,
+            perf_overlay: true,
+            ultrawide: true,
             allow_tearing: true,
             vsync: false,
             async_compute: true,
             weather_fix: false,
+            rain_fix: false,
             ds_triggers: true,
             ds_trigger_strength: "strong".into(),
             ds_lightbar: "dynamic".into(),
@@ -136,6 +144,7 @@ pub struct Config {
     pub paths: Paths,
     pub launch: LaunchOptions,
     pub theme: Theme,
+    pub presets: crate::presets::PresetsConfig,
 }
 
 impl Config {
@@ -254,72 +263,7 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<()> {
-        let options = &self.launch;
-        ensure!(
-            matches!(options.console.as_str(), "series-x" | "series-s"),
-            "Choose a console"
-        );
-        ensure!(
-            options.resolution == DEFAULT
-                || SETTINGS.iter().any(|def| {
-                    def.key == "resolution"
-                        && def
-                            .choices
-                            .iter()
-                            .any(|choice| choice.text == options.resolution)
-                }),
-            "Choose a supported resolution"
-        );
-        ensure!(
-            matches!(
-                options.dlss_preset.as_str(),
-                "default" | "M" | "L" | "K" | "J" | "E" | "D" | "C" | "B" | "A"
-            ),
-            "Choose a supported DLSS preset"
-        );
-        ensure!(
-            matches!(
-                options.dlss_int8.as_str(),
-                "off"
-                    | "auto-precision"
-                    | "auto-performance"
-                    | "m-int8"
-                    | "m-perf"
-                    | "l-int8"
-                    | "l-perf"
-            ),
-            "Choose a supported DLSS INT8 mode"
-        );
-        ensure!(
-            matches!(options.rt.as_str(), "hardware" | "off"),
-            "Choose a ray tracing mode"
-        );
-        ensure!(
-            options.mip_bias.is_none_or(f32::is_finite),
-            "Mip bias must be a finite number"
-        );
-        ensure!(options.texture_policy.as_deref().is_none_or(|v| matches!(v, "vram" | "full")), "Choose a supported texture policy");
-        ensure!(options.rain_barriers.as_deref().is_none_or(|v| v == "off"), "Choose a supported rain barrier mode");
-        ensure!(
-            matches!(options.subrender_workers, 0 | 5..=8),
-            "Choose Auto or 5 to 8 subrender workers"
-        );
-        for (label, value) in [
-            ("Stream budget", options.stream_budget),
-            ("Card budget", options.card_budget),
-            ("Kept mips budget", options.kept_mips_mb),
-        ] {
-            ensure!(
-                value.is_none_or(|amount| (1..=(u64::MAX >> 20)).contains(&amount)),
-                "{label} must be a positive number of MB"
-            );
-        }
-        ensure!(
-            options
-                .dstorage_cache_gb
-                .is_none_or(|amount| amount <= (u64::MAX >> 30)),
-            "DirectStorage cache cap is too large"
-        );
+        validate_launch(&self.launch)?;
         ensure!(
             matches!(
                 self.theme.preset.as_str(),
@@ -336,8 +280,80 @@ impl Config {
                 "Invalid theme color {key}"
             );
         }
+        crate::presets::validate_presets(self)?;
         Ok(())
     }
+}
+
+/// Validates launcher-side launch option values (shared by `Config::validate`
+/// and preset validation).
+pub fn validate_launch(options: &LaunchOptions) -> Result<()> {
+    ensure!(
+        matches!(options.console.as_str(), "series-x" | "series-s"),
+        "Choose a console"
+    );
+    ensure!(
+        options.resolution == DEFAULT
+            || SETTINGS.iter().any(|def| {
+                def.key == "resolution"
+                    && def
+                        .choices
+                        .iter()
+                        .any(|choice| choice.text == options.resolution)
+            }),
+        "Choose a supported resolution"
+    );
+    ensure!(
+        matches!(
+            options.dlss_preset.as_str(),
+            "default" | "M" | "L" | "K" | "J" | "E" | "D" | "C" | "B" | "A"
+        ),
+        "Choose a supported DLSS preset"
+    );
+    ensure!(
+        matches!(
+            options.dlss_int8.as_str(),
+            "off"
+                | "auto-precision"
+                | "auto-performance"
+                | "m-int8"
+                | "m-perf"
+                | "l-int8"
+                | "l-perf"
+        ),
+        "Choose a supported DLSS INT8 mode"
+    );
+    ensure!(
+        matches!(options.rt.as_str(), "hardware" | "off"),
+        "Choose a ray tracing mode"
+    );
+    ensure!(
+        options.mip_bias.is_none_or(f32::is_finite),
+        "Mip bias must be a finite number"
+    );
+    ensure!(options.texture_policy.as_deref().is_none_or(|v| matches!(v, "vram" | "full")), "Choose a supported texture policy");
+    ensure!(options.rain_barriers.as_deref().is_none_or(|v| v == "off"), "Choose a supported rain barrier mode");
+    ensure!(
+        matches!(options.subrender_workers, 0 | 5..=8),
+        "Choose Auto or 5 to 8 subrender workers"
+    );
+    for (label, value) in [
+        ("Stream budget", options.stream_budget),
+        ("Card budget", options.card_budget),
+        ("Kept mips budget", options.kept_mips_mb),
+    ] {
+        ensure!(
+            value.is_none_or(|amount| (1..=(u64::MAX >> 20)).contains(&amount)),
+            "{label} must be a positive number of MB"
+        );
+    }
+    ensure!(
+        options
+            .dstorage_cache_gb
+            .is_none_or(|amount| amount <= (u64::MAX >> 30)),
+        "DirectStorage cache cap is too large"
+    );
+    Ok(())
 }
 
 pub fn absolute(path: &Path) -> Result<PathBuf> {

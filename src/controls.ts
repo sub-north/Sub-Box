@@ -183,6 +183,12 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'rainFix',
+    label: 'Rain Fix (opt-in, LARP_RAIN_FIX)',
+    description: 'Opt-in Rain Fix ported into the Subzki runtime (VODKA 0.7.4): remaps weather presets when rain is missing on promoted shaders. Only activates on title builds the runtime recognises; missions and cutscenes keep their own rain. Off by default; F10 has a live override.',
+    control: 'toggle',
+  },
+  {
     key: 'asyncCompute',
     label: 'Async Compute Queue',
     description: 'Use a dedicated compute queue when the game submits async work. Choose Auto or 5 recording workers to allow it.',
@@ -443,11 +449,12 @@ export const upscalingTabFields: string[] = [
 ]
 
 /** Game & everyday paths tab (launch preference + core user directories). */
-export const gameTabLaunchFields: string[] = ['skipIntro', 'weatherFix']
+export const gameTabLaunchFields: string[] = ['skipIntro', 'weatherFix', 'rainFix']
 export const gameTabPathKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'bindings']
 
 /** Advanced tuning fields moved cleanly out of everyday tabs. */
 export const advancedEngineFields: string[] = [
+  'rain_fix',
   'asyncCompute',
   'lazyPipelines',
   'subrenderWorkers',

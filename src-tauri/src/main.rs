@@ -7,6 +7,7 @@ mod hardware;
 mod migrate;
 mod mods;
 mod pcsetup;
+mod presets;
 mod process;
 mod runtimes;
 mod session;
@@ -49,6 +50,8 @@ struct Bootstrap {
     definitions: Vec<settings::Definition>,
     notice: Option<String>,
     last_session: Option<session::LastSession>,
+    /// Effective performance presets (built-ins merged with user overrides).
+    presets: Vec<presets::PerformancePreset>,
 }
 
 #[tauri::command]
@@ -57,6 +60,7 @@ fn bootstrap(state: State<'_, Launcher>) -> Bootstrap {
         Ok(config) => (config, None),
         Err(error) => (Config::initial(&state.base), Some(format!("{error:#}"))),
     };
+    let presets = presets::effective_presets(&config);
     Bootstrap {
         app_version: updater::CURRENT_VERSION.to_owned(),
         config,
@@ -65,6 +69,7 @@ fn bootstrap(state: State<'_, Launcher>) -> Bootstrap {
         definitions: settings::definitions(),
         notice,
         last_session: session::read(&state.base),
+        presets,
     }
 }
 
@@ -429,6 +434,10 @@ fn main() {
             builds::activate_build,
             builds::rollback_build,
             builds::forget_build,
+            presets::apply_preset,
+            presets::save_preset,
+            presets::reset_preset,
+            presets::capture_custom_preset,
         ])
         .run(tauri::generate_context!())
         .expect("Sub-Box launcher failed to start");

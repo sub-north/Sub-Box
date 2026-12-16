@@ -584,6 +584,7 @@ mod tests {
                 preset: "obsidian".into(),
                 colors: Default::default(),
             },
+            presets: Default::default(),
         };
         vodka_cfg.save(&vodka_root).unwrap();
 
@@ -606,7 +607,8 @@ mod tests {
                 shader_replace: teq_shaders.clone(),
             },
             launch: LaunchOptions::default(),
-            theme: Theme::default(), // sunset (Vice Album)
+            theme: Theme::default(), // Sub-Box default
+            presets: Default::default(),
         };
         teq_cfg.save(&teq_base).unwrap();
 
