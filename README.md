@@ -48,7 +48,7 @@ cargo test --locked --offline   # config, settings, process, runtime catalog/sca
 cargo test --manifest-path crates/larp-modman/Cargo.toml
 ```
 
-`src-tauri/build.rs` reads `TEQUILA_BUILD_ID`/`SUB_BOX_BUILD_ID` and embeds `SUB-BOX-BUILD-ID:<id>;` in the executable. `SUB_BOX_UPDATE_REPO` (`owner/repo`) is optional at build time; when unset, update checks report that no update channel is configured. The configured public update channel is `sub-north/Sub-Box-Updates` (GitHub releases carrying `sub-box-win64.zip` + `SHA256SUMS.txt`); private source and builds stay in `sub-north/Sub-Box`.
+`src-tauri/build.rs` reads `TEQUILA_BUILD_ID`/`SUB_BOX_BUILD_ID` and embeds `SUB-BOX-BUILD-ID:<id>;` in the executable. `SUB_BOX_UPDATE_REPO` (`owner/repo`) is optional at build time; when unset, update checks report that no update channel is configured. The configured update channel is the private repo `sub-north/Sub-Box-Updates` (GitHub releases carrying `sub-box-win64.zip` + `SHA256SUMS.txt`). For private-repo checks/downloads, put a read-only fine-grained token in `%APPDATA%\dev.subbox.launcher\update-token.txt` (or set `SUB_BOX_UPDATE_TOKEN`); the token is sent as a Bearer header to GitHub only. Source and builds stay in `sub-north/Sub-Box`.
 
 ## What works
 

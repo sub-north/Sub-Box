@@ -53,6 +53,35 @@ pub const ASSET_NAME: &str = "sub-box-win64.zip";
 pub const CHECKSUMS_NAME: &str = "SHA256SUMS.txt";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Optional read-only token for a private update repository, from
+/// `SUB_BOX_UPDATE_TOKEN` or `%APPDATA%\dev.subbox.launcher\update-token.txt`.
+fn github_token() -> Option<String> {
+    if let Ok(value) = std::env::var("SUB_BOX_UPDATE_TOKEN") {
+        let token = value.trim();
+        if !token.is_empty() {
+            return Some(token.to_owned());
+        }
+    }
+    let appdata = std::env::var_os("APPDATA")?;
+    let path = Path::new(&appdata)
+        .join("dev.subbox.launcher")
+        .join("update-token.txt");
+    let contents = std::fs::read_to_string(path).ok()?;
+    let token = contents.lines().next()?.trim();
+    if token.is_empty() {
+        None
+    } else {
+        Some(token.to_owned())
+    }
+}
+
+fn with_github_auth(request: reqwest::blocking::RequestBuilder) -> reqwest::blocking::RequestBuilder {
+    match github_token() {
+        Some(token) => request.header("Authorization", format!("Bearer {token}")),
+        None => request,
+    }
+}
+
 const MAX_RELEASE_ZIP: u64 = 256 * 1024 * 1024;
 const MAX_RELEASE_MEMBER: u64 = 128 * 1024 * 1024;
 
@@ -252,7 +281,7 @@ pub fn check() -> Result<UpdateInfo> {
 fn check_source(source: Source) -> Result<UpdateInfo> {
     let url = source.latest_api();
     let client = http_client(Duration::from_secs(20))?;
-    let mut request = client.get(&url).header("Accept", "application/json");
+    let mut request = with_github_auth(client.get(&url).header("Accept", "application/json"));
     if source == Source::GitHub {
         request = request
             .header("Accept", "application/vnd.github+json")
@@ -352,8 +381,7 @@ fn download_verified_zip(
         0,
         info.asset_size,
     );
-    let sums_resp = client
-        .get(checksums_url)
+    let sums_resp = with_github_auth(client.get(checksums_url))
         .send()
         .context("Downloading SHA256SUMS.txt")?;
     ensure!(
@@ -372,8 +400,7 @@ fn download_verified_zip(
         0,
         info.asset_size,
     );
-    let mut response = client
-        .get(asset_url)
+    let mut response = with_github_auth(client.get(asset_url))
         .send()
         .context("Downloading sub-box-win64.zip")?;
     ensure!(
