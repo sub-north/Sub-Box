@@ -250,14 +250,83 @@ export interface StoredLogLine extends LogLine {
   timestamp: string
 }
 
+export interface ComponentLink {
+  key: string
+  label: string
+  url: string
+}
+
 export interface Package {
   id: string
   title: string
   detail: string
+  category: string
   folder: string
-  status: 'Verified' | 'Installed' | 'Missing'
+  status: 'Verified' | 'Installed' | 'Missing' | 'Detected' | 'Bundled' | 'Partial'
   missing: string[]
   mismatched: string[]
+  action: 'download' | 'local' | 'manual' | 'info' | string
+  optional: boolean
+  licence: string
+  redistribution: string
+  links: ComponentLink[]
+  note: string | null
+  location: string
+  path: string
+  foundPath: string | null
+  foundSha256: string | null
+  present: number | null
+  total: number | null
+  foreign: number | null
+  fingerprint: string | null
+}
+
+export interface ScanRoot {
+  label: string
+  path: string
+  filesScanned: number
+  kind: 'folder' | 'zip' | string
+}
+
+export interface ScanMatch {
+  member: string
+  path: string
+  root: string
+}
+
+export interface ScannedOtherVersion {
+  packageId: string
+  fileName: string
+  path: string
+  sha256: string
+  note: string
+}
+
+export interface ScannedPackage {
+  id: string
+  title: string
+  matched: ScanMatch[]
+  matchedCount: number
+  memberCount: number
+  missing: string[]
+  otherVersions: ScannedOtherVersion[]
+  roots: string[]
+}
+
+export interface ScanReport {
+  roots: ScanRoot[]
+  packages: ScannedPackage[]
+}
+
+export interface ShaderPackImportReport {
+  imported: number
+  alreadyPresent: number
+  skippedForeign: number
+  present: number
+  total: number
+  foreign: number
+  missing: number
+  dir: string
 }
 
 export interface RuntimeProgress {

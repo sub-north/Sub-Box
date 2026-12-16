@@ -475,6 +475,7 @@ fn check_game_files(game_dir: &Path) -> Check {
 #[derive(Debug, Default)]
 pub struct ShaderPackAudit {
     pub vodka_files: usize,
+    pub missing_files: Vec<&'static str>,
     pub foreign_files: Vec<PathBuf>,
     pub foreign_dxil: usize,
     pub has_victory_marker: bool,
@@ -495,8 +496,12 @@ pub fn resolve_shader_replace_dir(config: &Config, root: &Path) -> Option<PathBu
 /// mixed into VODKA's `shader-replace/`).
 pub fn audit_shader_replace(dir: &Path) -> ShaderPackAudit {
     let mut audit = ShaderPackAudit::default();
-    let Ok(entries) = fs::read_dir(dir) else {
-        return audit;
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => {
+            audit.missing_files = SHIPPED_SHADERS.to_vec();
+            return audit;
+        }
     };
     let files: Vec<PathBuf> = entries
         .flatten()
@@ -509,6 +514,7 @@ pub fn audit_shader_replace(dir: &Path) -> ShaderPackAudit {
         audit.vodka_files = files.len();
         return audit;
     }
+    let mut seen = std::collections::HashSet::new();
     for path in files {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
@@ -516,6 +522,7 @@ pub fn audit_shader_replace(dir: &Path) -> ShaderPackAudit {
         let lower = name.to_ascii_lowercase();
         if SHIPPED_SHADERS.binary_search(&lower.as_str()).is_ok() {
             audit.vodka_files += 1;
+            seen.insert(lower);
         } else {
             if lower == ".shader-pack-version" {
                 audit.has_victory_marker = true;
@@ -526,6 +533,11 @@ pub fn audit_shader_replace(dir: &Path) -> ShaderPackAudit {
             audit.foreign_files.push(path);
         }
     }
+    audit.missing_files = SHIPPED_SHADERS
+        .iter()
+        .filter(|name| !seen.contains(**name))
+        .copied()
+        .collect();
     audit.foreign_files.sort();
     audit
 }
@@ -537,7 +549,7 @@ fn check_shader_replace(config: &Config, root: &Path) -> Check {
             "shaders",
             title,
             Status::Bad,
-            "Missing shader-replace folder next to the Subzki runtime. Extract the full Subzki runtime archive (including shader-replace) into one folder.",
+            "Missing shader-replace folder next to the Subzki runtime. Import a built pack in Runtimes or extract the full Subzki runtime archive (including shader-replace) into one folder.",
         );
     };
     let audit = audit_shader_replace(&dir);
@@ -564,19 +576,46 @@ fn check_shader_replace(config: &Config, root: &Path) -> Check {
         };
         return Check::new("shaders", title, status, detail).fix("Remove foreign shaders", false, false);
     }
-    if audit.vodka_files == 0 && !audit.is_source_tree {
+    if audit.is_source_tree {
+        return Check::new(
+            "shaders",
+            title,
+            Status::Warn,
+            "shader-replace contains source files (.hlsl), not a built pack. Import a complete built shader pack in Runtimes or point Shader Replacements at your built shader-replace folder.",
+        );
+    }
+    if audit.vodka_files == 0 {
         return Check::new(
             "shaders",
             title,
             Status::Bad,
-            "The shader-replace folder has no shipped Subzki shader files. Re-extract shader-replace from the Subzki runtime archive.",
+            "The shader-replace folder has no shipped Subzki shader files. Import a built pack in Runtimes or re-extract shader-replace from the runtime archive.",
+        );
+    }
+    if !audit.missing_files.is_empty() {
+        let sample: Vec<&str> = audit.missing_files.iter().take(3).copied().collect();
+        return Check::new(
+            "shaders",
+            title,
+            Status::Warn,
+            format!(
+                "Incomplete shader pack: {}/{} shipped shader files present ({} missing, e.g. {}). Import a complete built pack in Runtimes or re-extract the full runtime archive.",
+                audit.vodka_files,
+                SHIPPED_SHADERS.len(),
+                audit.missing_files.len(),
+                sample.join(", ")
+            ),
         );
     }
     Check::new(
         "shaders",
         title,
         Status::Ok,
-        format!("Clean ({} shipped shader files, no foreign shader packs).", audit.vodka_files),
+        format!(
+            "Clean ({}/{} shipped shader files, no foreign shader packs).",
+            audit.vodka_files,
+            SHIPPED_SHADERS.len()
+        ),
     )
 }
 
@@ -692,6 +731,52 @@ fn check_cpu_isa() -> Check {
     }
 }
 
+const VC_RUNTIME_DLLS: &[&str] = &["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"];
+
+fn vcredist_missing(runtime_root: &Path, system_dir: Option<&Path>) -> Vec<&'static str> {
+    VC_RUNTIME_DLLS
+        .iter()
+        .copied()
+        .filter(|dll| {
+            let in_runtime = runtime_root.join(dll).is_file();
+            let in_system = system_dir.is_some_and(|dir| dir.join(dll).is_file());
+            !in_runtime && !in_system
+        })
+        .collect()
+}
+
+fn check_vcredist(root: &Path) -> Check {
+    let title = "Visual C++ x64 runtime";
+    #[cfg(windows)]
+    let system_dir = std::env::var_os("WINDIR")
+        .or_else(|| std::env::var_os("SystemRoot"))
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .map(|windir| windir.join("System32"));
+    #[cfg(not(windows))]
+    let system_dir: Option<PathBuf> = None;
+    let missing = vcredist_missing(root, system_dir.as_deref());
+    if missing.is_empty() {
+        Check::new(
+            "vcredist",
+            title,
+            Status::Ok,
+            "Microsoft Visual C++ x64 runtime DLLs found in the runtime folder or Windows system folder.",
+        )
+    } else {
+        Check::new(
+            "vcredist",
+            title,
+            Status::Warn,
+            format!(
+                "Microsoft Visual C++ Redistributable (x64) not detected (missing: {}). Use a runtime build that bundles the DLLs or install Microsoft's official x64 redistributable.",
+                missing.join(", ")
+            ),
+        )
+        .fix("Get VC++ x64", false, false)
+    }
+}
+
 /// Every check, for the launcher's config and the settings it read.
 pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) -> Vec<Check> {
     let facts = facts();
@@ -706,6 +791,7 @@ pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) ->
     checks.extend(check_hags(&facts));
     checks.push(check_game_files(&config.paths.game_dir));
     checks.push(check_shader_replace(config, root));
+    checks.push(check_vcredist(root));
     checks.push(check_controllers(&procs));
     checks.extend(check_overlays(&procs));
     checks.push(check_memory(&facts, &config.paths.cache_dir));
@@ -971,8 +1057,9 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("shader-replace");
         fs::create_dir_all(&dir).unwrap();
-        let shipped = SHIPPED_SHADERS[0];
-        fs::write(dir.join(shipped), b"vodka").unwrap();
+        for shipped in SHIPPED_SHADERS {
+            fs::write(dir.join(shipped), b"vodka").unwrap();
+        }
 
         let mut cfg = Config::default();
         cfg.paths.shader_replace = dir.clone();
@@ -989,11 +1076,44 @@ mod tests {
 
         let msg = apply("shaders", &cfg, temp.path()).unwrap();
         assert!(msg.contains("Removed 2"), "{msg}");
-        assert!(dir.join(shipped).is_file(), "VODKA's shipped file must remain");
+        assert!(
+            dir.join(SHIPPED_SHADERS[0]).is_file(),
+            "VODKA's shipped file must remain"
+        );
         assert!(!dir.join(".shader-pack-version").exists());
         assert!(!dir.join("a53a7977fe762268.compute.dxil").exists());
 
         let after = check_shader_replace(&cfg, temp.path());
         assert_eq!(after.status, Status::Ok);
+    }
+
+    #[test]
+    fn shader_pack_incomplete_is_reported_and_vcredist_checks_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("shader-replace");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(SHIPPED_SHADERS[0]), b"only-one").unwrap();
+        let mut cfg = Config::default();
+        cfg.paths.shader_replace = dir;
+        let incomplete = check_shader_replace(&cfg, temp.path());
+        assert_eq!(incomplete.status, Status::Warn);
+        assert!(incomplete.fix.is_none());
+        assert!(incomplete.detail.contains("Incomplete shader pack"));
+        assert!(incomplete.detail.contains("1/195"));
+
+        let runtime_root = temp.path().join("runtime");
+        fs::create_dir_all(&runtime_root).unwrap();
+        assert_eq!(vcredist_missing(&runtime_root, None).len(), 3);
+        for dll in VC_RUNTIME_DLLS {
+            fs::write(runtime_root.join(dll), b"dll").unwrap();
+        }
+        assert!(vcredist_missing(&runtime_root, None).is_empty());
+        let system = temp.path().join("System32");
+        fs::create_dir_all(&system).unwrap();
+        fs::write(system.join("msvcp140.dll"), b"sys").unwrap();
+        let empty = temp.path().join("empty");
+        fs::create_dir_all(&empty).unwrap();
+        let missing = vcredist_missing(&empty, Some(&system));
+        assert_eq!(missing, vec!["vcruntime140.dll", "vcruntime140_1.dll"]);
     }
 }

@@ -146,24 +146,31 @@ pub(crate) fn run_nvprofile_elevated(_exe: &Path, _root: &Path) -> bool {
 
 /// Warns in the launcher console before Play / Prepare Shaders when foreign
 /// files (such as Victory/ReVictory or LarpCity shader packs) are mixed into
-/// VODKA's `shader-replace/` folder.
-fn warn_foreign_shaders(config: &Config, root: &Path, output: &mut Output) {
+/// `shader-replace/`, or when the shipped shader set is incomplete.
+fn warn_shader_pack(config: &Config, root: &Path, output: &mut Output) {
     let Some(dir) = crate::pcsetup::resolve_shader_replace_dir(config, root) else {
         return;
     };
     let audit = crate::pcsetup::audit_shader_replace(&dir);
-    if audit.foreign_files.is_empty() {
-        return;
+    if !audit.foreign_files.is_empty() {
+        let marker = if audit.has_victory_marker {
+            " (Victory / ReVictory shader pack detected)"
+        } else {
+            ""
+        };
+        output.note(&format!(
+            "Warning: found {} foreign file(s) in shader-replace{marker} — foreign shader packs can cause missing pipelines or a black 3D world. Open PC Setup -> Remove foreign shaders to clean it.",
+            audit.foreign_files.len(),
+        ));
+    } else if audit.is_source_tree {
+        output.note("Warning: shader-replace contains .hlsl sources, not a built shader pack — import a complete built pack from Runtimes.");
+    } else if !audit.missing_files.is_empty() {
+        output.note(&format!(
+            "Warning: shader-replace is missing {} of {} shipped shader files — import a complete built pack from Runtimes or re-extract the runtime archive.",
+            audit.missing_files.len(),
+            crate::pcsetup::SHIPPED_SHADERS.len(),
+        ));
     }
-    let marker = if audit.has_victory_marker {
-        " (Victory / ReVictory shader pack detected)"
-    } else {
-        ""
-    };
-    output.note(&format!(
-        "Warning: found {} foreign file(s) in shader-replace{marker} — foreign shader packs can cause missing pipelines or a black 3D world. Open PC Setup -> Remove foreign shaders to clean it.",
-        audit.foreign_files.len(),
-    ));
 }
 
 /// Silently ensures the NVIDIA driver shader-heap profile is registered for
@@ -935,11 +942,11 @@ impl Runner {
         let kind = output.status.kind;
         match kind {
             Kind::Play => {
-                warn_foreign_shaders(config, root, output);
+                warn_shader_pack(config, root, output);
                 ensure_nvprofile(&config.paths.larp_exe, root, output);
             }
             Kind::Shaders => {
-                warn_foreign_shaders(config, root, output);
+                warn_shader_pack(config, root, output);
                 first
                     .arg("prepare-shaders")
                     .arg(&config.paths.game_dir)

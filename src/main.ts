@@ -86,8 +86,11 @@ import type {
   PromptStyle,
   RuntimeProgress,
   SaveSource,
+  ScanReport,
+  ScannedPackage,
   SetupCheck,
   SettingsTab,
+  ShaderPackImportReport,
   ShaderStats,
   SprintMode,
   StoredLogLine,
@@ -168,6 +171,9 @@ let updateDismissed = false
 let packages: Package[] = []
 let runtimesChecked = false
 let runtimeRequest = 0
+let scanReport: ScanReport | undefined
+let scanBusy = false
+let scanError: string | undefined
 let modList: ModList | undefined
 let modsError: string | undefined
 let modsBusy = false
@@ -742,10 +748,11 @@ function getTopbarSubtitle(): string {
     case 'Settings':
       return 'Synced with settings.ini and the launcher config. Changes save automatically and apply the next time the game starts.'
     case 'Runtimes': {
-      const verified = packages.filter(p => p.status === 'Verified').length
-      return runtimesChecked
-        ? `${verified} / ${packages.length} verified · SHA-256`
-        : 'Signed runtimes & MFG-Unlocker'
+      if (!runtimesChecked) return 'Runtimes, shaders & components'
+      const core = packages.filter(p => p.action === 'download' && !p.optional)
+      const verified = core.filter(p => p.status === 'Verified').length
+      const shader = packages.find(p => p.id === 'shader-pack')
+      return `${verified} / ${core.length || 9} runtimes verified${shader ? ` · shaders ${shader.present ?? 0}/${shader.total ?? 195}` : ''} · SHA-256`
     }
     case 'Cache':
       return cacheInventory
@@ -816,7 +823,9 @@ function updateChrome(): void {
 
   const runtimesBadge = el('nav-badge-runtimes')
   if (runtimesBadge) {
-    const missing = packages.filter(p => p.status !== 'Verified').length
+    const missing = packages.filter(
+      p => ((p.action === 'download' && !p.optional) || p.id === 'shader-pack') && p.status !== 'Verified',
+    ).length
     if (!runtimesChecked || packages.length === 0 || missing === 0) {
       runtimesBadge.hidden = true
     } else {
@@ -906,6 +915,20 @@ function updateChrome(): void {
   }
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-action="install-dlss-fg"]')) {
     btn.disabled = isBusyProcess() || runtimeBusy || updateInstalling || !config.paths.larpExe
+  }
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-action="import-shader-pack"]')) {
+    btn.disabled = isBusyProcess() || runtimeBusy || updateInstalling || btn.dataset.unavailable === 'true'
+  }
+  for (const btn of document.querySelectorAll<HTMLButtonElement>(
+    '[data-action="scan-runtimes"], [data-action="scan-runtimes-folder"], [data-action="scan-runtimes-zip"]',
+  )) {
+    btn.disabled = scanBusy || runtimeBusy || isBusyProcess() || updateInstalling
+  }
+  for (const btn of document.querySelectorAll<HTMLButtonElement>(
+    '[data-action="import-scanned-package"], [data-action="import-all-scanned"]',
+  )) {
+    btn.disabled =
+      scanBusy || runtimeBusy || isBusyProcess() || updateInstalling || btn.dataset.unavailable === 'true'
   }
 }
 
@@ -1163,6 +1186,53 @@ function renderFirstRunSetup(): string {
     </section>`
 }
 
+function coreRuntimePackages(): Package[] {
+  return packages.filter(pkg => pkg.action === 'download' && !pkg.optional)
+}
+
+function renderComponentReadinessOnPlay(): string {
+  if (!runtimesChecked || packages.length === 0) return ''
+  const missingCore = coreRuntimePackages().filter(pkg => pkg.status !== 'Verified')
+  const shader = packages.find(pkg => pkg.id === 'shader-pack')
+  const shaderIssue = !!shader && shader.status !== 'Verified'
+  if (!missingCore.length && !shaderIssue) return ''
+  const unavailable = !config.paths.larpExe
+  const disabled = unavailable || runtimeBusy || isBusyProcess() || updateInstalling
+  const parts: string[] = []
+  if (missingCore.length) {
+    const names = missingCore.slice(0, 3).map(pkg => pkg.title).join(', ')
+    parts.push(
+      `${missingCore.length} runtime${missingCore.length === 1 ? '' : 's'} missing (${names}${missingCore.length > 3 ? ', …' : ''})`,
+    )
+  }
+  if (shaderIssue && shader) {
+    parts.push(
+      shader.status === 'Missing'
+        ? 'shader pack folder missing'
+        : `shader pack incomplete (${shader.present ?? 0}/${shader.total ?? 195} shipped files${(shader.foreign ?? 0) > 0 ? `, ${shader.foreign} foreign` : ''})`,
+    )
+  }
+  const title = shaderIssue && !missingCore.length ? 'Shader pack incomplete' : 'Runtime components missing'
+  return `
+    <div class="mfg-inline-bar is-missing component-readiness-bar">
+      <div class="mfg-inline-info">
+        <span class="dot warn"></span>
+        <span>
+          <strong>${esc(title)}</strong>
+          <span class="mfg-inline-sub">${esc(parts.join(' · '))}</span>
+        </span>
+      </div>
+      <div class="mfg-inline-actions">
+        ${
+          missingCore.length
+            ? `<button type="button" class="btn sm primary" data-runtime="all" data-unavailable="${unavailable}"${disabled ? ' disabled' : ''}>${icons.download}<span>Install missing (${missingCore.length})</span></button>`
+            : ''
+        }
+        <button type="button" class="btn sm" data-tab="Runtimes">${icons.runtimes}<span>Open Runtimes</span></button>
+      </div>
+    </div>`
+}
+
 function renderMfgBannerOnPlay(): string {
   if (!isNvidiaGpu()) return ''
   const stack = dlssFgStackState()
@@ -1307,6 +1377,7 @@ function renderQuickGraphicsInner(): string {
         </div>
       </div>
     </div>
+    ${renderComponentReadinessOnPlay()}
     ${renderXessBannerOnPlay()}
     ${renderMfgBannerOnPlay()}`
 }
@@ -1322,14 +1393,23 @@ function renderFactsBarInner(): string {
   const vram = hardware?.vramBytes != null ? formatBytes(hardware.vramBytes) : ''
   const gpuLine = vram ? `${gpuShort} · ${vram}` : gpuShort
   const gameName = config.paths.gameDir ? baseName(config.paths.gameDir) : 'Not set'
-  const verifiedCount = packages.filter(p => p.status === 'Verified').length
-  const totalCount = packages.length || 9
-  const rtOk = runtimesChecked && verifiedCount === totalCount
+  const corePackages = packages.filter(pkg => pkg.action === 'download' && !pkg.optional)
+  const verifiedCount = corePackages.filter(pkg => pkg.status === 'Verified').length
+  const totalCount = corePackages.length
+  const rtOk = runtimesChecked && totalCount > 0 && verifiedCount === totalCount
   const rtLabel = !runtimesChecked
-    ? 'Checking runtimes…'
-    : rtOk
-      ? `${verifiedCount}/${totalCount} runtimes verified`
-      : `${totalCount - verifiedCount} runtime${totalCount - verifiedCount === 1 ? '' : 's'} missing`
+    ? 'Checking components…'
+    : totalCount === 0
+      ? 'Runtimes not checked'
+      : rtOk
+        ? `${verifiedCount}/${totalCount} runtimes verified`
+        : `${totalCount - verifiedCount} runtime${totalCount - verifiedCount === 1 ? '' : 's'} missing`
+  const shaderPkg = packages.find(pkg => pkg.id === 'shader-pack')
+  const shaderOk = shaderPkg?.status === 'Verified'
+  const shaderLabel = shaderPkg ? `Shaders ${shaderPkg.present ?? 0}/${shaderPkg.total ?? 195}` : ''
+  const shaderTitle = shaderPkg
+    ? `Shader pack: ${shaderPkg.present ?? 0}/${shaderPkg.total ?? 195} shipped files${(shaderPkg.foreign ?? 0) > 0 ? ` · ${shaderPkg.foreign} foreign` : ''}${(shaderPkg.missing?.length ?? 0) > 0 ? ` · ${shaderPkg.missing.length} missing` : ''}${shaderPkg.fingerprint ? ` · fingerprint ${shaderPkg.fingerprint.slice(0, 12)}…` : ''}`
+    : ''
 
   const activeBuild = buildState?.builds.find(build => build.active)
   const buildDot = activeBuild ? (activeBuild.integrity === 'verified' ? 'ok' : 'warn') : 'hollow'
@@ -1362,10 +1442,18 @@ function renderFactsBarInner(): string {
       ${icons.folder}
       <span>${esc(gameName)}</span>
     </button>
-    <button type="button" class="fact-item clickable" data-tab="Runtimes">
+    <button type="button" class="fact-item clickable" data-tab="Runtimes" title="Open runtimes, shaders & components">
       <span class="dot ${!runtimesChecked ? 'hollow' : rtOk ? 'ok' : 'warn'}"></span>
       <span>${esc(rtLabel)}</span>
     </button>
+    ${
+      shaderPkg
+        ? `<button type="button" class="fact-item clickable" data-tab="Runtimes" title="${esc(shaderTitle)}">
+      <span class="dot ${!runtimesChecked ? 'hollow' : shaderOk ? 'ok' : 'warn'}"></span>
+      <span>${esc(shaderLabel)}</span>
+    </button>`
+        : ''
+    }
     <button type="button" class="fact-item clickable" data-scroll-presets="true" title="Performance presets">
       <span class="dot ok"></span>
       <span>Profile: ${esc(appliedPresetName)}</span>
@@ -2509,117 +2597,313 @@ function refreshSettingsViewPreservingFocus(): void {
  * RUNTIMES VIEW
  * ============================================================================ */
 
+const RUNTIME_CATEGORIES: { id: string; label: string; hint: string }[] = [
+  {
+    id: 'core',
+    label: 'Core runtime',
+    hint: 'Direct3D 12 and window/input foundation used by every launch.',
+  },
+  {
+    id: 'graphics',
+    label: 'Graphics & upscaling',
+    hint: 'DLSS, ray reconstruction, neural rendering, FSR and XeSS runtimes.',
+  },
+  {
+    id: 'framegen',
+    label: 'Frame generation & Reflex',
+    hint: 'Streamline, MFG-Unlocker and optional manual-only Reflex 2 Frame Warp.',
+  },
+  {
+    id: 'shaders',
+    label: 'Shaders & data',
+    hint: 'Built shader replacements and runtime-side texture tables.',
+  },
+]
+
 function runtimeFolderFor(pkg: Package): string {
+  if (pkg.path) return pkg.path
   const root = larpRootDir()
   if (!root) return ''
   return pkg.folder ? `${root}\\${pkg.folder}` : root
 }
 
-function renderRuntimeBadgeHtml(status: string): string {
+function runtimeIsTracked(pkg: Package): boolean {
+  return (pkg.action === 'download' && !pkg.optional) || pkg.id === 'shader-pack'
+}
+
+function runtimeIsReady(pkg: Package): boolean {
+  return pkg.status === 'Verified'
+}
+
+function runtimeDotClass(status: string, pkg?: Package): string {
+  if (status === 'Verified' || status === 'Detected' || status === 'Bundled') return 'ok'
+  if (status === 'Downloading') return 'live'
+  if (status === 'Installed' || status === 'Partial') return 'warn'
+  if (!pkg) return 'hollow'
+  if ((pkg.action === 'download' && !pkg.optional) || pkg.id === 'shader-pack') return 'warn'
+  return 'hollow'
+}
+
+function renderRuntimeBadgeHtml(status: string, pkg?: Package): string {
   if (status === 'Verified') return `${icons.shieldCheck}<span>SHA-256 Verified</span>`
-  if (status === 'Downloading') return `<span class="dot live"></span><span>Downloading</span>`
+  if (status === 'Downloading') return `<span class="dot live"></span><span>${pkg?.action === 'local' ? 'Importing' : 'Downloading'}</span>`
   if (status === 'Installed') return `<span class="dot warn"></span><span>Hash Mismatch</span>`
-  return `<span class="dot hollow"></span><span>Missing</span>`
+  if (status === 'Partial') return `<span class="dot warn"></span><span>${pkg?.id === 'shader-pack' ? 'Incomplete' : 'Partial'}</span>`
+  if (status === 'Detected') return `${icons.shieldCheck}<span>Detected</span>`
+  if (status === 'Bundled') return `<span class="dot ok"></span><span>Built in</span>`
+  if (pkg?.action === 'manual') return `<span class="dot hollow"></span><span>Manual only · not found</span>`
+  if (pkg?.id === 'bcpack') return `<span class="dot hollow"></span><span>No runtime configured</span>`
+  if (pkg?.optional) return `<span class="dot hollow"></span><span>Optional · not found</span>`
+  const dot = pkg && ((pkg.action === 'download' && !pkg.optional) || pkg.id === 'shader-pack') ? 'warn' : 'hollow'
+  return `<span class="dot ${dot}"></span><span>Missing</span>`
+}
+
+function renderRuntimeRow(pkg: Package): string {
+  const root = larpRootDir()
+  const isDownloading = runtimeBusy && runtimeProgress?.id === pkg.id
+  const status = isDownloading ? 'Downloading' : pkg.status
+  const installLabel = pkg.status === 'Installed' ? 'Repair' : 'Install'
+  const highlight = runtimeHighlights[pkg.id]
+  const location = pkg.location || (pkg.folder ? `${pkg.folder}\\` : '.\\')
+  const dotCls = runtimeDotClass(status, pkg)
+  const notes: string[] = []
+  let statsHtml = ''
+
+  if (pkg.id === 'shader-pack') {
+    const present = pkg.present ?? 0
+    const total = pkg.total ?? 195
+    const foreign = pkg.foreign ?? 0
+    statsHtml = `<p class="runtime-stats-note">Shipped files: <strong>${present}/${total}</strong> · Foreign/extra: <strong>${foreign}</strong>${pkg.fingerprint ? ` · Fingerprint <code title="${esc(pkg.fingerprint)}">${esc(pkg.fingerprint.slice(0, 12))}…</code>` : ''}</p>`
+    if (pkg.status === 'Verified') {
+      notes.push(`Complete built pack (${total}/${total} shipped files, no foreign files).`)
+    } else if (pkg.status === 'Missing') {
+      notes.push('No built shader pack found. Import a complete pack from a local runtime or shader-replace folder.')
+    } else if (pkg.missing.length) {
+      const sample = pkg.missing.slice(0, 5).join(', ')
+      notes.push(
+        `Missing ${pkg.missing.length} shipped file(s): ${sample}${pkg.missing.length > 5 ? `, +${pkg.missing.length - 5} more` : ''}. Older packs (e.g. 163-file VODKA) are partial; import a complete built pack.`,
+      )
+    }
+    if (foreign > 0) {
+      notes.push(`${foreign} foreign/extra file(s) present — remove them in PC Setup (foreign packs can black-screen the 3D world).`)
+    }
+    if (pkg.status === 'Partial' && !pkg.missing.length && foreign === 0) {
+      notes.push('Source checkout detected; a built shader pack is required.')
+    }
+  } else {
+    if (pkg.missing.length) notes.push(`Missing: ${pkg.missing.join(', ')}`)
+    if (pkg.mismatched.length) notes.push(`SHA-256 differs (repair): ${pkg.mismatched.join(', ')}`)
+    if (pkg.foundPath) {
+      notes.push(`Detected: ${pkg.foundPath}${pkg.foundSha256 ? ` · SHA-256 ${pkg.foundSha256.slice(0, 16)}…` : ''}`)
+    }
+  }
+
+  const missingHtml = notes.map(note => `<p class="runtime-files-note">${esc(note)}</p>`).join('')
+  const caveatHtml = pkg.note ? `<p class="runtime-caveat-note">${esc(pkg.note)}</p>` : ''
+  const metaLine = `<p class="runtime-source-line"><span class="runtime-tag">${esc(pkg.redistribution)}</span><span>Licence: ${esc(pkg.licence)}</span></p>`
+  const actions: string[] = []
+  actions.push(
+    `<span class="verify-badge" id="badge-${esc(pkg.id)}" data-status="${esc(status)}">${renderRuntimeBadgeHtml(status, pkg)}</span>`,
+  )
+  const unavailable = !config.paths.larpExe
+  if (pkg.action === 'download') {
+    if (status !== 'Verified') {
+      actions.push(
+        `<button type="button" class="btn sm ${pkg.optional ? '' : 'primary'}" data-runtime="${esc(pkg.id)}" data-unavailable="${unavailable}">${icons.download}<span>${esc(installLabel)}</span></button>`,
+      )
+    }
+    actions.push(
+      `<button type="button" class="btn sm" data-runtime="import" data-package="${esc(pkg.id)}" data-unavailable="${unavailable}" title="Import verified file(s), folder or ZIP">${icons.upload}<span>Import</span></button>`,
+    )
+  } else if (pkg.action === 'local') {
+    actions.push(
+      `<button type="button" class="btn sm primary" data-action="import-shader-pack" data-unavailable="${unavailable}" title="Choose a built shader-replace folder or runtime folder; only missing shipped files are copied, nothing is deleted.">${icons.upload}<span>Import pack</span></button>`,
+    )
+  }
+  for (const link of pkg.links) {
+    actions.push(
+      `<button type="button" class="btn sm" data-action="open-link" data-link="${esc(link.key)}" title="${esc(link.url)}">${icons.info}<span>${esc(link.label)}</span></button>`,
+    )
+  }
+  const folderDisabled = !root && !pkg.path
+  actions.push(
+    `<button type="button" class="btn sm ghost" data-open-runtime-folder="${esc(pkg.id)}" ${folderDisabled ? 'disabled' : ''} title="Open ${esc(runtimeFolderFor(pkg) || 'runtime folder')}">${icons.folder}<span>Folder</span></button>`,
+  )
+
+  return `
+    <article class="runtime-row" data-id="${esc(pkg.id)}" data-status="${esc(pkg.status)}">
+      <div class="runtime-info">
+        <div class="runtime-title-line">
+          <span class="dot ${dotCls}" id="rt-dot-${esc(pkg.id)}"></span>
+          <h2 class="runtime-title">${esc(pkg.title)}</h2>
+          ${highlight ? `<span class="runtime-tag">${esc(highlight)}</span>` : ''}
+          ${pkg.optional ? '<span class="runtime-tag runtime-tag-optional">Optional</span>' : ''}
+          <span class="runtime-folder-tag">${esc(location)}</span>
+        </div>
+        <p class="runtime-detail">${esc(pkg.detail)}</p>
+        ${statsHtml}
+        ${missingHtml}
+        ${caveatHtml}
+        ${metaLine}
+      </div>
+      <div class="runtime-actions">${actions.join('')}</div>
+      <div class="runtime-progress-slot" id="progress-${esc(pkg.id)}" hidden>
+        <div class="runtime-progress-meta">
+          <span id="progress-label-${esc(pkg.id)}"></span>
+          <span id="progress-pct-${esc(pkg.id)}"></span>
+        </div>
+        <div class="progress-track indeterminate" id="progress-track-${esc(pkg.id)}">
+          <div class="progress-fill" id="progress-fill-${esc(pkg.id)}"></div>
+        </div>
+      </div>
+    </article>`
+}
+
+function renderScanPanel(): string {
+  const report = scanReport
+  const withMatches = report
+    ? report.packages.filter(pkg => pkg.matchedCount > 0 || pkg.otherVersions.length > 0)
+    : []
+  const importable = report
+    ? report.packages.filter(
+        pkg =>
+          pkg.matchedCount > 0 && packages.find(installed => installed.id === pkg.id)?.status !== 'Verified',
+      )
+    : []
+  const rootsLine = report
+    ? report.roots.length
+      ? `Scanned ${report.roots.length} source(s): ${report.roots.map(root => `${root.label} (${root.filesScanned} file${root.filesScanned === 1 ? '' : 's'})`).join(' · ')}`
+      : 'No VODKA/victory install folders were found — use Scan folder or Scan ZIP.'
+    : 'Read-only scan of VODKA, victory/VIctory and any folder or ZIP you choose. Nothing is copied until you press Import.'
+  const rows = withMatches
+    .map(pkg => {
+      const installed = packages.find(entry => entry.id === pkg.id)
+      const verified = installed?.status === 'Verified'
+      const missingNames =
+        pkg.missing.slice(0, 4).join(', ') + (pkg.missing.length > 4 ? `, +${pkg.missing.length - 4} more` : '')
+      const otherHtml = pkg.otherVersions
+        .map(other => `<p class="runtime-files-note">Other version found: ${esc(other.note)}</p>`)
+        .join('')
+      const filesCount = new Set(pkg.matched.map(match => match.path)).size
+      return `<article class="runtime-row scan-row">
+        <div class="runtime-info">
+          <div class="runtime-title-line">
+            <span class="dot ${verified ? 'ok' : pkg.matchedCount === pkg.memberCount ? 'ok' : pkg.matchedCount > 0 ? 'warn' : 'hollow'}"></span>
+            <h2 class="runtime-title">${esc(pkg.title)}</h2>
+            <span class="runtime-tag">${pkg.matchedCount}/${pkg.memberCount} members found</span>
+            <span class="runtime-folder-tag">${esc(pkg.roots.join(', ') || 'selected source')}</span>
+          </div>
+          ${
+            pkg.missing.length
+              ? `<p class="runtime-files-note">Not found locally: ${esc(missingNames)}</p>`
+              : '<p class="runtime-stats-note">All members found locally.</p>'
+          }
+          ${otherHtml}
+        </div>
+        <div class="runtime-actions">
+          <span class="verify-badge" data-status="${verified ? 'Verified' : pkg.matchedCount > 0 ? 'Installed' : 'Missing'}">${
+            verified
+              ? 'Installed'
+              : pkg.matchedCount > 0
+                ? `${pkg.matchedCount} member${pkg.matchedCount === 1 ? '' : 's'} ready`
+                : 'Other version only'
+          }</span>
+          ${
+            pkg.matchedCount > 0 && !verified
+              ? `<button type="button" class="btn sm primary" data-action="import-scanned-package" data-package-id="${esc(pkg.id)}" data-unavailable="${!config.paths.larpExe}"${runtimeBusy || scanBusy ? ' disabled' : ''}>${icons.upload}<span>Import matched (${filesCount})</span></button>`
+              : ''
+          }
+        </div>
+      </article>`
+    })
+    .join('')
+  const empty =
+    report && withMatches.length === 0
+      ? '<div class="empty-state">No verified runtime members or other-version DLLs were found in the scanned sources.</div>'
+      : ''
+  return `
+    <section class="runtimes-header-bar scan-panel-bar" aria-label="Existing installs">
+      <div class="runtimes-summary">
+        <div class="runtimes-summary-top">
+          <span class="card-title">Existing installs &amp; local import</span>
+          <span class="readiness-pill">
+            <span class="dot ${scanBusy ? 'live' : report ? 'ok' : 'hollow'}"></span>
+            <span>${scanBusy ? 'Scanning…' : report ? `${withMatches.length} detected` : 'Not scanned'}</span>
+          </span>
+        </div>
+        <div class="runtimes-dir"><span class="runtimes-dir-text" title="${esc(rootsLine)}">${esc(rootsLine)}</span></div>
+        ${scanError ? `<p class="runtime-files-note">${esc(scanError)}</p>` : ''}
+      </div>
+      <div class="runtimes-top-actions">
+        <button type="button" class="btn sm" data-action="scan-runtimes"${scanBusy || runtimeBusy ? ' disabled' : ''}>${icons.refresh}<span>Scan local installs</span></button>
+        <button type="button" class="btn sm" data-action="scan-runtimes-folder"${scanBusy || runtimeBusy ? ' disabled' : ''}>${icons.folder}<span>Scan folder…</span></button>
+        <button type="button" class="btn sm" data-action="scan-runtimes-zip"${scanBusy || runtimeBusy ? ' disabled' : ''}>${icons.upload}<span>Scan ZIP…</span></button>
+        ${
+          importable.length
+            ? `<button type="button" class="btn sm primary" data-action="import-all-scanned" data-unavailable="${!config.paths.larpExe}"${scanBusy || runtimeBusy ? ' disabled' : ''}>${icons.download}<span>Import all detected (${importable.length})</span></button>`
+            : ''
+        }
+      </div>
+    </section>
+    ${report ? `<section class="card scan-results" aria-label="Detected runtime files">${rows || empty}</section>` : ''}`
 }
 
 function renderRuntimes(): string {
   const root = larpRootDir()
-  const missingCount = packages.filter(p => p.status === 'Missing').length
-  const verifiedCount = packages.filter(p => p.status === 'Verified').length
-  const canInstallAll = missingCount > 0 && !!config.paths.larpExe
+  const core = coreRuntimePackages()
+  const missingCore = core.filter(pkg => pkg.status !== 'Verified').length
+  const verifiedCore = core.filter(pkg => pkg.status === 'Verified').length
+  const shader = packages.find(pkg => pkg.id === 'shader-pack')
+  const canInstallAll = missingCore > 0 && !!config.paths.larpExe
+
+  const grouped = RUNTIME_CATEGORIES.map(category => {
+    const items = packages.filter(pkg => pkg.category === category.id)
+    if (!items.length) return ''
+    const tracked = items.filter(runtimeIsTracked)
+    const ready = tracked.filter(runtimeIsReady).length
+    const pill = tracked.length
+      ? `<span class="readiness-pill"><span class="dot ${ready === tracked.length ? 'ok' : 'warn'}"></span><span>${ready}/${tracked.length} ready</span></span>`
+      : `<span class="readiness-pill"><span class="dot ${items.every(item => ['Bundled', 'Detected', 'Verified'].includes(item.status)) ? 'ok' : 'hollow'}"></span><span>${items.length} component${items.length === 1 ? '' : 's'}</span></span>`
+    return `
+      <section class="runtimes-category" data-category="${esc(category.id)}">
+        <div class="runtimes-category-head">
+          <div>
+            <h2 class="runtimes-category-title">${esc(category.label)}</h2>
+            <p class="runtimes-category-hint">${esc(category.hint)}</p>
+          </div>
+          ${pill}
+        </div>
+        <div class="card runtime-list">${items.map(renderRuntimeRow).join('')}</div>
+      </section>`
+  }).join('')
 
   const listHtml = packages.length
-    ? packages
-        .map(pkg => {
-          const isDownloading = runtimeBusy && runtimeProgress?.id === pkg.id
-          const status = isDownloading ? 'Downloading' : pkg.status
-          const installLabel = pkg.status === 'Installed' ? 'Repair' : 'Install'
-          const highlight = runtimeHighlights[pkg.id]
-          const folderDisp = pkg.folder ? `${pkg.folder}\\` : '.\\'
-          const dotCls =
-            status === 'Verified'
-              ? 'ok'
-              : status === 'Downloading'
-                ? 'live'
-                : status === 'Installed'
-                  ? 'warn'
-                  : 'hollow'
-          const missingNote = pkg.missing.length ? `Missing: ${pkg.missing.join(', ')}` : ''
-          const mismatchNote = pkg.mismatched.length ? `SHA-256 differs: ${pkg.mismatched.join(', ')}` : ''
-
-          return `
-            <article class="runtime-row">
-              <div class="runtime-info">
-                <div class="runtime-title-line">
-                  <span class="dot ${dotCls}" id="rt-dot-${esc(pkg.id)}"></span>
-                  <h2 class="runtime-title">${esc(pkg.title)}</h2>
-                  ${highlight ? `<span class="runtime-tag">${esc(highlight)}</span>` : ''}
-                  <span class="runtime-folder-tag">${esc(folderDisp)}</span>
-                </div>
-                <p class="runtime-detail">${esc(pkg.detail)}</p>
-                ${missingNote ? `<p class="runtime-files-note">${esc(missingNote)}</p>` : ''}
-                ${mismatchNote ? `<p class="runtime-files-note">${esc(mismatchNote)}</p>` : ''}
-              </div>
-              <div class="runtime-actions">
-                <span class="verify-badge" id="badge-${esc(pkg.id)}" data-status="${esc(status)}">${renderRuntimeBadgeHtml(status)}</span>
-                ${
-                  pkg.status !== 'Verified'
-                    ? `<button type="button" class="btn sm primary" data-runtime="${esc(pkg.id)}" data-unavailable="${!config.paths.larpExe}">${icons.download}<span>${installLabel}</span></button>`
-                    : ''
-                }
-                <button type="button" class="btn sm" data-runtime="import" data-package="${esc(pkg.id)}" data-unavailable="${!config.paths.larpExe}" title="Import local verified files">
-                  ${icons.upload}<span>Import</span>
-                </button>
-                <button type="button" class="btn sm ghost" data-open-runtime-folder="${esc(pkg.id)}" ${!root ? 'disabled' : ''} title="Open ${esc(runtimeFolderFor(pkg) || 'runtime folder')}">
-                  ${icons.folder}<span>Folder</span>
-                </button>
-              </div>
-              <div class="runtime-progress-slot" id="progress-${esc(pkg.id)}" hidden>
-                <div class="runtime-progress-meta">
-                  <span id="progress-label-${esc(pkg.id)}"></span>
-                  <span id="progress-pct-${esc(pkg.id)}"></span>
-                </div>
-                <div class="progress-track indeterminate" id="progress-track-${esc(pkg.id)}">
-                  <div class="progress-fill" id="progress-fill-${esc(pkg.id)}"></div>
-                </div>
-              </div>
-            </article>`
-        })
-        .join('')
-    : `<div class="empty-state">${runtimeLoading ? 'Verifying local runtime SHA-256 digests…' : 'Configure the Subzki runtime executable first to inspect runtimes.'}</div>`
+    ? grouped
+    : `<div class="card"><div class="empty-state">${runtimeLoading ? 'Verifying local runtime SHA-256 digests…' : 'Configure the Subzki runtime executable first to inspect runtimes.'}</div></div>`
 
   return `
     <div class="runtimes-stack">
       <section class="runtimes-header-bar">
         <div class="runtimes-summary">
           <div class="runtimes-summary-top">
-            <span class="card-title">Verified Runtimes &amp; MFG-Unlocker</span>
-            <span class="readiness-pill">
-              <span class="dot ${verifiedCount === packages.length && packages.length > 0 ? 'ok' : 'warn'}"></span>
-              <span>${verifiedCount}/${packages.length || 8} Verified</span>
-            </span>
+            <span class="card-title">Runtimes &amp; Components</span>
+            <span class="readiness-pill"><span class="dot ${core.length > 0 && verifiedCore === core.length ? 'ok' : 'warn'}"></span><span>${verifiedCore}/${core.length || 9} runtimes verified</span></span>
+            ${shader ? `<span class="readiness-pill"><span class="dot ${shader.status === 'Verified' ? 'ok' : 'warn'}"></span><span>${shader.present ?? 0}/${shader.total ?? 195} shaders</span></span>` : ''}
           </div>
           <div class="runtimes-dir">
             <span class="runtimes-dir-text" title="${esc(root || 'Not configured')}">${esc(root || 'Configure the Subzki runtime executable to set the runtime directory')}</span>
             ${root ? `<button type="button" class="btn sm icon-only ghost" data-action="copy-runtime-dir" title="Copy runtime folder path" aria-label="Copy runtime folder path">${icons.copy}</button>` : ''}
           </div>
+          <p class="runtime-stats-note">Downloads are SHA-256 pinned. Vendor runtimes are never bundled; optional and non-redistributable components show their own instructions.</p>
         </div>
         <div class="runtimes-top-actions">
-          <button type="button" class="btn sm" data-action="refresh-runtimes"${runtimeLoading ? ' disabled' : ''}>
-            ${icons.refresh}<span>Recheck</span>
-          </button>
-          <button type="button" class="btn sm" data-open-runtime-folder="" ${!root ? 'disabled' : ''}>
-            ${icons.folder}<span>Open Folder</span>
-          </button>
-          <button type="button" class="btn primary" data-runtime="all" data-unavailable="${!canInstallAll}">
-            ${icons.download}<span>${missingCount > 0 ? `Install All Missing (${missingCount})` : 'All Runtimes Verified'}</span>
-          </button>
+          <button type="button" class="btn sm" data-action="refresh-runtimes"${runtimeLoading ? ' disabled' : ''}>${icons.refresh}<span>Recheck</span></button>
+          <button type="button" class="btn sm" data-open-runtime-folder="" ${!root ? 'disabled' : ''}>${icons.folder}<span>Open Folder</span></button>
+          <button type="button" class="btn primary" data-runtime="all" data-unavailable="${!canInstallAll}">${icons.download}<span>${missingCore > 0 ? `Install missing (${missingCore})` : 'All runtimes verified'}</span></button>
         </div>
       </section>
-
-      <section class="card" id="runtime-list" aria-label="Runtime packages">
-        ${listHtml}
-      </section>
+      ${renderScanPanel()}
+      ${listHtml}
     </div>`
 }
 
@@ -2634,7 +2918,7 @@ function drawRuntimeProgress(): void {
     if (runtimeBusy && update?.id === pkg.id) {
       slot.hidden = false
       badge.dataset.status = 'Downloading'
-      badge.innerHTML = renderRuntimeBadgeHtml('Downloading')
+      badge.innerHTML = renderRuntimeBadgeHtml('Downloading', pkg)
       if (dot) dot.className = 'dot live'
 
       const labelEl = el('progress-label-' + pkg.id)
@@ -2659,10 +2943,8 @@ function drawRuntimeProgress(): void {
     } else {
       slot.hidden = true
       badge.dataset.status = pkg.status
-      badge.innerHTML = renderRuntimeBadgeHtml(pkg.status)
-      if (dot) {
-        dot.className = 'dot ' + (pkg.status === 'Verified' ? 'ok' : pkg.status === 'Installed' ? 'warn' : 'hollow')
-      }
+      badge.innerHTML = renderRuntimeBadgeHtml(pkg.status, pkg)
+      if (dot) dot.className = 'dot ' + runtimeDotClass(pkg.status, pkg)
     }
   }
 }
@@ -3872,7 +4154,10 @@ async function refreshRuntimes(rerender = true): Promise<void> {
   runtimeLoading = true
   if (rerender && tab === 'Runtimes') renderPane()
   try {
-    const next = await invoke<Package[]>('runtime_status', { larpExe: config.paths.larpExe })
+    const next = await invoke<Package[]>('runtime_status', {
+      larpExe: config.paths.larpExe,
+      shaderReplace: config.paths.shaderReplace || null,
+    })
     if (request === runtimeRequest) {
       packages = next
       runtimesChecked = true
@@ -3896,6 +4181,10 @@ async function refreshRuntimes(rerender = true): Promise<void> {
   }
 }
 
+function packageTitle(id: string): string {
+  return packages.find(pkg => pkg.id === id)?.title ?? id
+}
+
 async function installRuntimeIds(ids: string[]): Promise<void> {
   if (runtimeBusy || isBusyProcess() || !config.paths.larpExe || !ids.length) return
   runtimeBusy = true
@@ -3903,17 +4192,20 @@ async function installRuntimeIds(ids: string[]): Promise<void> {
   runtimeLoading = false
   setNotice()
   updateChrome()
+  const titles = ids.map(id => packageTitle(id))
 
   try {
     const larpExe = config.paths.larpExe
+    const shaderReplace = config.paths.shaderReplace || null
     for (const id of ids) {
-      runtimeProgress = { id, message: `Installing ${id}…`, bytes: 0, total: null }
+      runtimeProgress = { id, message: `Installing ${packageTitle(id)}…`, bytes: 0, total: null }
       updateChrome()
       drawRuntimeProgress()
-      packages = await invoke<Package[]>('install_runtimes', { larpExe, id })
+      packages = await invoke<Package[]>('install_runtimes', { larpExe, shaderReplace, id })
     }
     runtimesChecked = true
-    setNotice('Installed and verified DLSS Frame Gen + MFG-Unlocker runtimes.')
+    const label = titles.length === 1 ? titles[0] : titles.join(' + ')
+    setNotice(`Installed and verified ${label}.`)
   } catch (error) {
     setNotice(error, true)
     await refreshRuntimes(false)
@@ -3938,9 +4230,9 @@ async function runRuntimeAction(act: string, id?: string): Promise<void> {
   let files: string[] = []
   if (act === 'import') {
     const selection = await open({
-      title: 'Import runtime files',
+      title: 'Import runtime files (or a ZIP)',
       multiple: true,
-      filters: [{ name: 'Runtime files', extensions: ['dll', 'zip', 'nupkg', 'txt'] }],
+      filters: [{ name: 'Runtime files or ZIP archives', extensions: ['dll', 'zip', 'nupkg', 'txt', 'md'] }],
     })
     files = Array.isArray(selection) ? selection : selection ? [selection] : []
     if (!files.length || runtimeBusy || isBusyProcess()) return
@@ -3961,12 +4253,29 @@ async function runRuntimeAction(act: string, id?: string): Promise<void> {
 
   try {
     const larpExe = config.paths.larpExe
+    const shaderReplace = config.paths.shaderReplace || null
     packages =
       act === 'import'
-        ? await invoke<Package[]>('import_runtime', { larpExe, id, files })
-        : await invoke<Package[]>('install_runtimes', { larpExe, id: act === 'all' ? null : act })
+        ? await invoke<Package[]>('import_runtime', { larpExe, shaderReplace, id, files })
+        : await invoke<Package[]>('install_runtimes', {
+            larpExe,
+            shaderReplace,
+            id: act === 'all' ? null : act,
+          })
     runtimesChecked = true
-    setNotice(act === 'import' ? 'Verified and imported runtime files.' : 'Runtime installation complete.')
+    const after = id ? packages.find(pkg => pkg.id === id) : undefined
+    if (act === 'import' && after) {
+      const missing = [...after.missing, ...after.mismatched]
+      setNotice(
+        missing.length
+          ? `Imported verified files for ${after.title}. Still missing/mismatched: ${missing.join(', ')}.`
+          : `Imported and verified ${after.title}.`,
+      )
+    } else if (act !== 'all' && after) {
+      setNotice(`Installed and verified ${after.title}.`)
+    } else {
+      setNotice('Finished installing missing runtime packages (licences included; optional components were skipped).')
+    }
   } catch (error) {
     setNotice(error, true)
     await refreshRuntimes(false)
@@ -3986,14 +4295,176 @@ async function runRuntimeAction(act: string, id?: string): Promise<void> {
   }
 }
 
+async function scanRuntimeSources(extraPath?: string): Promise<void> {
+  if (scanBusy || runtimeBusy) return
+  scanBusy = true
+  scanError = undefined
+  if (tab === 'Runtimes') renderPane()
+  try {
+    scanReport = await invoke<ScanReport>('scan_runtime_sources', {
+      extraPaths: extraPath ? [extraPath] : null,
+    })
+  } catch (error) {
+    scanError = String(error)
+    setNotice(error, true)
+  } finally {
+    scanBusy = false
+    if (tab === 'Runtimes') renderPane()
+    updateChrome()
+  }
+}
+
+async function importScannedPackage(pkgId: string): Promise<void> {
+  if (runtimeBusy || scanBusy || isBusyProcess() || !config.paths.larpExe) return
+  const found = scanReport?.packages.find(pkg => pkg.id === pkgId)
+  const files = Array.from(new Set((found?.matched ?? []).map(match => match.path)))
+  if (!files.length) {
+    setNotice('No verified files were detected for this component.', true)
+    return
+  }
+  runtimeBusy = true
+  runtimeRequest++
+  runtimeLoading = false
+  runtimeProgress = { id: pkgId, message: `Importing ${found?.title ?? pkgId}…`, bytes: 0, total: null }
+  updateChrome()
+  drawRuntimeProgress()
+  setNotice()
+  try {
+    const larpExe = config.paths.larpExe
+    const shaderReplace = config.paths.shaderReplace || null
+    packages = await invoke<Package[]>('import_runtime', { larpExe, shaderReplace, id: pkgId, files })
+    runtimesChecked = true
+    const after = packages.find(pkg => pkg.id === pkgId)
+    if (after?.status === 'Verified') {
+      setNotice(`Imported and verified ${after.title}.`)
+    } else if (after) {
+      const missing = [...after.missing, ...after.mismatched]
+      setNotice(`Imported available verified files for ${after.title}. Still missing: ${missing.join(', ')}.`)
+    }
+  } catch (error) {
+    setNotice(error, true)
+    await refreshRuntimes(false)
+  } finally {
+    runtimeBusy = false
+    runtimeProgress = undefined
+    if (tab === 'Runtimes') renderPane()
+    else if (tab === 'Play') {
+      updateQuickGraphics()
+      updateFactsBar()
+    } else {
+      updateChrome()
+    }
+  }
+}
+
+async function importAllDetected(): Promise<void> {
+  if (runtimeBusy || scanBusy || isBusyProcess() || !config.paths.larpExe) return
+  const targets = (scanReport?.packages ?? []).filter(
+    pkg => pkg.matchedCount > 0 && packages.find(installed => installed.id === pkg.id)?.status !== 'Verified',
+  )
+  if (!targets.length) {
+    setNotice('No detected components need importing.')
+    return
+  }
+  runtimeBusy = true
+  runtimeRequest++
+  runtimeLoading = false
+  setNotice()
+  updateChrome()
+  const imported: string[] = []
+  const failed: string[] = []
+  try {
+    const larpExe = config.paths.larpExe
+    const shaderReplace = config.paths.shaderReplace || null
+    for (const target of targets) {
+      const files = Array.from(new Set(target.matched.map(match => match.path)))
+      if (!files.length) continue
+      runtimeProgress = { id: target.id, message: `Importing ${target.title}…`, bytes: 0, total: null }
+      if (tab === 'Runtimes') renderPane()
+      drawRuntimeProgress()
+      try {
+        packages = await invoke<Package[]>('import_runtime', {
+          larpExe,
+          shaderReplace,
+          id: target.id,
+          files,
+        })
+        imported.push(target.title)
+      } catch (error) {
+        failed.push(`${target.title}: ${String(error)}`)
+      }
+    }
+    runtimesChecked = true
+    const summary = `Imported verified local files for ${imported.length} component(s).`
+    setNotice(failed.length ? `${summary} Issues: ${failed.join(' · ')}` : summary, failed.length > 0)
+  } catch (error) {
+    setNotice(error, true)
+  } finally {
+    runtimeBusy = false
+    runtimeProgress = undefined
+    await refreshRuntimes(false)
+    if (tab === 'Runtimes') renderPane()
+    else if (tab === 'Play') {
+      updateQuickGraphics()
+      updateFactsBar()
+    } else {
+      updateChrome()
+    }
+  }
+}
+
+async function importShaderPack(): Promise<void> {
+  if (runtimeBusy || isBusyProcess() || !config.paths.larpExe) return
+  const selection = await open({
+    title: 'Choose a built shader-replace folder or runtime folder',
+    directory: true,
+    multiple: false,
+  })
+  if (typeof selection !== 'string') return
+  runtimeBusy = true
+  runtimeRequest++
+  runtimeLoading = false
+  runtimeProgress = { id: 'shader-pack', message: 'Importing shader pack…', bytes: 0, total: null }
+  setNotice()
+  updateChrome()
+  drawRuntimeProgress()
+  try {
+    const report = await invoke<ShaderPackImportReport>('import_shader_pack', {
+      larpExe: config.paths.larpExe,
+      shaderReplace: config.paths.shaderReplace || null,
+      sourceDir: selection,
+    })
+    await refreshRuntimes(false)
+    const bits = [`Imported ${report.imported} shader file${report.imported === 1 ? '' : 's'}`]
+    if (report.alreadyPresent) bits.push(`${report.alreadyPresent} already present`)
+    if (report.skippedForeign) bits.push(`${report.skippedForeign} extra file${report.skippedForeign === 1 ? '' : 's'} left untouched`)
+    bits.push(`${report.present}/${report.total} shipped shaders present`)
+    if (report.missing) bits.push(`${report.missing} still missing`)
+    if (report.foreign) bits.push(`${report.foreign} foreign in destination`)
+    setNotice(bits.join(' · ') + '. Nothing was deleted.')
+  } catch (error) {
+    setNotice(error, true)
+  } finally {
+    runtimeBusy = false
+    runtimeProgress = undefined
+    if (tab === 'Runtimes') renderPane()
+    else if (tab === 'Play') {
+      updateQuickGraphics()
+      updateFactsBar()
+    } else {
+      updateChrome()
+    }
+  }
+}
+
 async function openRuntimeFolderDialog(pkgId: string): Promise<void> {
   const root = larpRootDir()
   if (!root) return
   const pkg = packages.find(p => p.id === pkgId)
-  const targetDir = pkg && pkg.status !== 'Missing' && pkg.folder ? `${root}\\${pkg.folder}` : root
+  const targetDir = pkg?.path || (pkg ? runtimeFolderFor(pkg) : '') || root
   try {
     await open({
-      title: pkg ? `${pkg.title} — ${targetDir}` : `Runtime Directory — ${root}`,
+      title: pkg ? `${pkg.title} — ${targetDir}` : `Runtime Directory — ${targetDir}`,
       directory: true,
       multiple: false,
       defaultPath: targetDir,
@@ -4430,6 +4901,8 @@ async function applySetupFix(id: string): Promise<boolean> {
       await invoke<void>('open_link', { name: 'larpcity-releases' })
     } else if (id === 'driver') {
       await invoke<void>('open_link', { name: 'nvidia-driver' })
+    } else if (id === 'vcredist') {
+      await invoke<void>('open_link', { name: 'vcredist-x64' })
     } else {
       setupResults[id] = await invoke<string>('pc_fix', { config, id })
     }
@@ -4443,8 +4916,8 @@ async function applySetupFix(id: string): Promise<boolean> {
 }
 
 async function applyAllSetupFixes(): Promise<void> {
-  // Links (AMD notice, driver page) are not fixes: leave them to their buttons.
-  const fixable = setupChecks.filter(c => c.fix && c.id !== 'gpu' && c.id !== 'driver')
+  // Links (AMD notice, driver page, VC++ download) are not fixes: leave them to their buttons.
+  const fixable = setupChecks.filter(c => c.fix && c.id !== 'gpu' && c.id !== 'driver' && c.id !== 'vcredist')
   for (const check of fixable) await applySetupFix(check.id)
   await refreshSetup()
   const reboot = fixable.some(c => c.reboot)
@@ -4474,6 +4947,11 @@ function renderSetupRow(check: SetupCheck): string {
             ? `<button type="button" class="btn sm ${check.status === 'bad' ? 'primary' : ''}" data-action="setup-fix" data-fix="${esc(check.id)}"${busy || setupBusy ? ' disabled' : ''} title="${esc(flags)}">
                 ${busy ? icons.refresh : icons.check}<span>${esc(busy ? 'Applying…' : check.fix)}</span>
               </button>`
+            : ''
+        }
+        ${
+          check.id === 'shaders' && check.status !== 'ok'
+            ? `<button type="button" class="btn sm ${check.fix ? '' : 'primary'}" data-tab="Runtimes">${icons.runtimes}<span>Open Runtimes</span></button>`
             : ''
         }
         ${flags && check.fix ? `<span class="setup-flags">${esc(flags)}</span>` : ''}
@@ -4682,7 +5160,7 @@ function renderAboutCard(): string {
 
 function renderSetup(): string {
   const problems = setupChecks.filter(c => c.status === 'bad' || c.status === 'warn')
-  const fixable = setupChecks.filter(c => c.fix && c.id !== 'gpu' && c.id !== 'driver')
+  const fixable = setupChecks.filter(c => c.fix && c.id !== 'gpu' && c.id !== 'driver' && c.id !== 'vcredist')
   const needsAdmin = fixable.some(c => c.admin)
   const list = setupChecks.length
     ? setupChecks.map(renderSetupRow).join('')
@@ -5263,6 +5741,40 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       break
     case 'refresh-runtimes':
       await refreshRuntimes()
+      break
+    case 'scan-runtimes':
+      await scanRuntimeSources()
+      break
+    case 'scan-runtimes-folder': {
+      if (scanBusy || runtimeBusy || isBusyProcess()) break
+      const chosen = await open({
+        title: 'Scan a runtime folder',
+        directory: true,
+        multiple: false,
+      })
+      if (typeof chosen === 'string') await scanRuntimeSources(chosen)
+      break
+    }
+    case 'scan-runtimes-zip': {
+      if (scanBusy || runtimeBusy || isBusyProcess()) break
+      const chosen = await open({
+        title: 'Scan a runtime ZIP archive',
+        multiple: false,
+        filters: [{ name: 'ZIP archives', extensions: ['zip', 'nupkg'] }],
+      })
+      if (typeof chosen === 'string') await scanRuntimeSources(chosen)
+      break
+    }
+    case 'import-scanned-package': {
+      const id = triggerBtn?.dataset.packageId ?? ''
+      if (id) await importScannedPackage(id)
+      break
+    }
+    case 'import-all-scanned':
+      await importAllDetected()
+      break
+    case 'import-shader-pack':
+      await importShaderPack()
       break
     case 'copy-runtime-dir': {
       const dir = larpRootDir()
@@ -6059,9 +6571,8 @@ function mountShell(): void {
     <div class="app-frame teq-shell" id="app-frame" data-tab="${tab}">
       <header class="top-nav" data-tauri-drag-region>
         <div class="top-nav-brand" data-tauri-drag-region>
-          <button type="button" class="brand-home" data-tab="Play" title="Sub-Box — Home">
+          <button type="button" class="brand-home" data-tab="Play" title="Sub-Box — Home" aria-label="Sub-Box — Home">
             <img class="brand-logo-img" src="${subBoxMarkUrl}" alt="" draggable="false" />
-            <span class="brand-logo-fallback">Sub-Box</span>
           </button>
           <span class="brand-pill" data-tauri-drag-region>SUBZKI RUNTIME</span>
         </div>
@@ -6069,7 +6580,7 @@ function mountShell(): void {
         <nav class="top-tabs" role="tablist" aria-orientation="horizontal" aria-label="Primary views">
           ${TABS.map(
             item => `
-            <button type="button" class="top-tab" id="tab-${item.id}" role="tab"
+            <button type="button" class="top-tab" id="tab-${item.id}" role="tab" title="${esc(item.label)}"
               data-tab="${item.id}" aria-controls="pane" aria-selected="${item.id === tab}">
               ${item.icon}
               <span class="nav-label">${item.label}</span>

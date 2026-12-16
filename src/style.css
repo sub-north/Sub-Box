@@ -2151,6 +2151,96 @@ dd {
   color: var(--fg-muted);
 }
 
+.runtimes-category {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.runtimes-category-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 4px 0;
+  flex-wrap: wrap;
+}
+
+.runtimes-category-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--fg);
+}
+
+.runtimes-category-hint {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.runtime-list {
+  overflow: hidden;
+}
+
+.runtime-stats-note {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.runtime-source-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--fg-subtle);
+}
+
+.runtime-caveat-note {
+  margin: 2px 0 0;
+  padding-left: 8px;
+  border-left: 2px solid var(--border-strong);
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.runtime-tag-optional {
+  color: var(--warn);
+}
+
+.verify-badge[data-status="Detected"],
+.verify-badge[data-status="Bundled"],
+.verify-badge[data-status="Partial"] {
+  border-color: var(--border-strong);
+}
+
+.verify-badge[data-status="Detected"],
+.verify-badge[data-status="Bundled"] {
+  color: var(--ok);
+}
+
+.verify-badge[data-status="Partial"] {
+  color: var(--warn);
+}
+
+.scan-results {
+  overflow: hidden;
+}
+
+.scan-results .runtime-row:first-child {
+  border-top: 0;
+}
+
+.component-readiness-bar {
+  border-left: 2px solid var(--warn);
+}
+
 /* ============================================================================
  * CONSOLE VIEW
  * ============================================================================ */

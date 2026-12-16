@@ -160,10 +160,13 @@ fn stop_process(state: State<'_, Launcher>) -> Reply<()> {
 }
 
 #[tauri::command]
-async fn runtime_status(larp_exe: PathBuf) -> Reply<Vec<runtimes::Status>> {
+async fn runtime_status(
+    larp_exe: PathBuf,
+    shader_replace: Option<PathBuf>,
+) -> Reply<Vec<runtimes::Status>> {
     async_runtime::spawn_blocking(move || {
         let root = process::runtime_dir(&larp_exe).ok();
-        runtimes::list(root.as_deref())
+        runtimes::list(root.as_deref(), shader_replace.as_deref())
     })
     .await
     .map_err(|error| error.to_string())
@@ -172,6 +175,7 @@ async fn runtime_status(larp_exe: PathBuf) -> Reply<Vec<runtimes::Status>> {
 fn runtime_operation(
     state: &Launcher,
     exe: &Path,
+    shader_replace: Option<&Path>,
     action: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<Vec<runtimes::Status>> {
     let _operation = state
@@ -184,7 +188,7 @@ fn runtime_operation(
     );
     let root = process::runtime_dir(exe)?;
     action(&root)?;
-    Ok(runtimes::list(Some(&root)))
+    Ok(runtimes::list(Some(&root), shader_replace))
 }
 
 #[tauri::command]
@@ -192,13 +196,17 @@ async fn install_runtimes(
     app: AppHandle,
     state: State<'_, Launcher>,
     larp_exe: PathBuf,
+    shader_replace: Option<PathBuf>,
     id: Option<String>,
 ) -> Reply<Vec<runtimes::Status>> {
     let state = state.inner().clone();
     async_runtime::spawn_blocking(move || {
-        reply(runtime_operation(&state, &larp_exe, |root| {
-            runtimes::install(&app, root, id.as_deref())
-        }))
+        reply(runtime_operation(
+            &state,
+            &larp_exe,
+            shader_replace.as_deref(),
+            |root| runtimes::install(&app, root, id.as_deref()),
+        ))
     })
     .await
     .map_err(|error| error.to_string())?
@@ -209,14 +217,54 @@ async fn import_runtime(
     app: AppHandle,
     state: State<'_, Launcher>,
     larp_exe: PathBuf,
+    shader_replace: Option<PathBuf>,
     id: String,
     files: Vec<PathBuf>,
 ) -> Reply<Vec<runtimes::Status>> {
     let state = state.inner().clone();
     async_runtime::spawn_blocking(move || {
-        reply(runtime_operation(&state, &larp_exe, |root| {
-            runtimes::import(&app, root, &id, &files)
-        }))
+        reply(runtime_operation(
+            &state,
+            &larp_exe,
+            shader_replace.as_deref(),
+            |root| runtimes::import(&app, root, &id, &files),
+        ))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn scan_runtime_sources(extra_paths: Option<Vec<PathBuf>>) -> Reply<runtimes::ScanReport> {
+    async_runtime::spawn_blocking(move || {
+        runtimes::scan_sources(&extra_paths.unwrap_or_default())
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn import_shader_pack(
+    state: State<'_, Launcher>,
+    larp_exe: PathBuf,
+    shader_replace: Option<PathBuf>,
+    source_dir: PathBuf,
+) -> Reply<runtimes::ShaderPackImport> {
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || {
+        reply((|| {
+            let _operation = state
+                .operations
+                .try_lock()
+                .map_err(|_| anyhow::anyhow!("An installation is already in progress"))?;
+            ensure!(
+                !state.runner.busy(),
+                "Stop the current Subzki operation before importing shaders"
+            );
+            let root = process::runtime_dir(&larp_exe)?;
+            let dir = runtimes::shader_pack_dir(&root, shader_replace.as_deref());
+            runtimes::import_shader_pack(&source_dir, &dir)
+        })())
     })
     .await
     .map_err(|error| error.to_string())?
@@ -255,10 +303,42 @@ async fn install_update(
 
 /// Community links the launcher may open. Only these fixed URLs are accepted.
 const COMMUNITY_LINKS: &[(&str, &str)] = &[
-    // Legal attribution links (GPL-3.0 upstream projects) and vendor driver page.
+    // Legal attribution links (GPL-3.0 upstream projects) and vendor pages.
     ("upstream-vodka", "https://github.com/skuza-oss/vodka"),
     ("upstream-tequila", "https://github.com/recompdev/tequila"),
     ("nvidia-driver", "https://www.nvidia.com/en-us/geforce/drivers/"),
+    ("vcredist-x64", "https://aka.ms/vs/17/release/vc_redist.x64.exe"),
+    (
+        "vcredist-info",
+        "https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist",
+    ),
+    (
+        "source-agility",
+        "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
+    ),
+    ("source-sdl", "https://github.com/libsdl-org/SDL"),
+    ("source-dlss", "https://github.com/NVIDIA/DLSS/releases/tag/v310.9.16"),
+    ("source-dlss-int8", "https://github.com/sdli1995/dlssg_for_sm86"),
+    (
+        "source-fsr",
+        "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/tag/v2.4.0",
+    ),
+    ("source-xess", "https://github.com/intel/xess"),
+    ("source-streamline", "https://github.com/NVIDIA-RTX/Streamline"),
+    ("source-mfg", "https://github.com/dashdogy/MFG-Unlocker"),
+    (
+        "dlss-nr-release",
+        "https://github.com/ShyVortex/dlss-unlocked/releases/tag/NR-v0.10.11",
+    ),
+    (
+        "nvidia-reflex2",
+        "https://www.nvidia.com/en-us/geforce/news/reflex-2-the-finals-pc-latency-optimization-guide/",
+    ),
+    (
+        "reflex2-framewarp",
+        "https://github.com/chasmlol/reflex2-framewarp-reshade",
+    ),
+    ("depotdownloader", "https://github.com/SteamRE/DepotDownloader"),
 ];
 
 /// The folder `tequila.exe` runs from (its runtimes, the MFG ini), or the
@@ -415,6 +495,8 @@ fn main() {
             runtime_status,
             install_runtimes,
             import_runtime,
+            scan_runtime_sources,
+            import_shader_pack,
             check_update,
             install_update,
             open_logs,
@@ -455,4 +537,25 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("Sub-Box launcher failed to start");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn link_keys_are_allowlisted_and_unique() {
+        let mut seen = std::collections::HashSet::new();
+        for (key, url) in COMMUNITY_LINKS {
+            assert!(seen.insert(*key), "duplicate link key {key}");
+            assert!(url.starts_with("https://"), "{key} must use HTTPS");
+        }
+        for key in runtimes::link_keys() {
+            assert!(
+                COMMUNITY_LINKS.iter().any(|(name, _)| *name == key),
+                "runtimes link {key} is missing from COMMUNITY_LINKS"
+            );
+        }
+        assert!(COMMUNITY_LINKS.iter().any(|(key, _)| *key == "vcredist-x64"));
+    }
 }

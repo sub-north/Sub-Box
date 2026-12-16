@@ -616,10 +616,14 @@ export const runtimeHighlights: Record<string, string> = {
   dlss: 'RTX Upscaling',
   'dlss-rr': 'RTX Ray Reconstruction',
   'dlss-int8': 'RTX 20/30 INT8 Acceleration',
+  'dlss-nr': 'Experimental',
   fsr: 'Universal FSR',
   xess: 'Intel XeSS SR + FG',
   streamline: 'DLSS Frame Gen + Reflex',
   mfg: 'RTX 20/30/40 DLSS FG Unlocker',
+  'dlss-latewarp': 'Manual only',
+  'shader-pack': 'Local import',
+  bcpack: 'Runtime built-in',
 }
 
 /* Crisp 1.5px stroke monochrome SVG icons (100% inline, CSP 'self' compliant) */

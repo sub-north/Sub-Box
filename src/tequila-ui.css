@@ -36,11 +36,11 @@
 .top-nav {
   height: var(--teq-header-h);
   flex: none;
-  display: grid;
-  grid-template-columns: auto 1fr auto;
+  display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 0 0 0 18px;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 0 0 12px;
   background: color-mix(in srgb, var(--bg) 88%, transparent);
   border-bottom: 1px solid var(--teq-glass-border);
   backdrop-filter: blur(18px);
@@ -48,6 +48,7 @@
   -webkit-app-region: drag;
   position: relative;
   z-index: 20;
+  box-sizing: border-box;
 }
 
 :root[data-theme="sunset"] .top-nav {
@@ -56,16 +57,19 @@
 }
 
 .top-nav-brand {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
 .brand-home {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  padding: 2px 4px;
+  justify-content: center;
+  padding: 2px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -108,6 +112,8 @@
 }
 
 .brand-pill {
+  flex: 0 0 auto;
+  white-space: nowrap;
   padding: 3px 8px;
   border-radius: 999px;
   font-size: 9.5px;
@@ -121,15 +127,18 @@
 
 /* Centered Glass Pill Navigation */
 .top-tabs {
-  justify-self: center;
+  flex: 1 1 auto;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 3px;
   padding: 4px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--bg-elevated) 85%, transparent);
   border: 1px solid var(--teq-glass-border);
   -webkit-app-region: no-drag;
+  box-sizing: border-box;
 }
 
 :root[data-theme="sunset"] .top-tabs {
@@ -140,11 +149,12 @@
 
 .top-tab {
   position: relative;
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   height: 32px;
-  padding: 0 14px;
+  padding: 0 11px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -200,6 +210,7 @@
 
 /* Right Header Cluster: Buy Me a Coffee + Version + Window Controls */
 .top-nav-right {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -1473,5 +1484,42 @@
 @media (max-width: 980px) {
   .backup-label-input {
     width: 130px;
+  }
+}
+
+/* Top bar spacing: brand, tabs and window controls are separate flex slots. */
+@media (max-width: 1280px) {
+  .top-nav .brand-pill {
+    display: none;
+  }
+}
+
+@media (max-width: 1080px) {
+  .top-nav {
+    gap: 8px;
+    padding-left: 10px;
+  }
+
+  .top-tab {
+    padding: 0 8px;
+    gap: 5px;
+  }
+
+  .top-nav .win-btn {
+    width: 36px;
+  }
+
+  .top-ver-btn {
+    padding: 0 8px;
+  }
+}
+
+@media (max-width: 1000px) {
+  .top-tab .nav-label {
+    display: none;
+  }
+
+  .top-tab {
+    padding: 0 10px;
   }
 }
