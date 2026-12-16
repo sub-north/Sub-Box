@@ -1,4 +1,4 @@
-//! `tequila-mods`: manages the `mods` folder beside it from the command line.
+//! `subbox-mods`: manages the `mods` folder beside the runtime from the command line.
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-tequila-mods [--dir <mods folder>] <command>
+subbox-mods [--dir <mods folder>] <command>
 
   list                        show the mods and their load order
   enable <name>               move a mod back from disabled\\
@@ -17,7 +17,7 @@ tequila-mods [--dir <mods folder>] <command>
   off                         turn all mods off
   on                          turn mods back on
 
-The default folder is 'mods' beside tequila-mods.exe. Changes apply the next
+The default folder is 'mods' beside the runtime executable. Changes apply the next
 time the game starts.";
 
 const WARNING: &str = "Mods are native code with full access to your PC. \

@@ -124,7 +124,7 @@ pub struct Theme {
 impl Default for Theme {
     fn default() -> Self {
         Self {
-            preset: "sunset".into(),
+            preset: "subbox".into(),
             colors: Default::default(),
         }
     }
@@ -163,6 +163,8 @@ impl Config {
             .filter(|dir| !dir.as_os_str().is_empty())
             .flat_map(|dir| {
                 [
+                    dir.join("subzki.exe"),
+                    dir.join("bin").join("subzki.exe"),
                     dir.join("tequila.exe"),
                     dir.join("bin").join("tequila.exe"),
                     dir.join("vodka.exe"),
@@ -321,7 +323,7 @@ impl Config {
         ensure!(
             matches!(
                 self.theme.preset.as_str(),
-                "sunset" | "ember" | "obsidian" | "paper" | "zinc" | "chalk"
+                "subbox" | "sunset" | "ember" | "obsidian" | "paper" | "zinc" | "chalk"
             ),
             "Unknown theme"
         );
@@ -358,7 +360,7 @@ pub fn writable_dir(path: &Path) -> Result<PathBuf> {
     ensure!(resolved.is_dir(), "{} is a file", parent.display());
     ensure!(
         !is_in_source_tree(&resolved),
-        "Choose a folder outside the LARP source tree"
+        "Choose a folder outside the Sub-Box/Subzki source tree"
     );
     Ok(path)
 }
@@ -374,7 +376,9 @@ pub fn is_launcher_exe(path: &Path) -> bool {
         .file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| {
-            n.eq_ignore_ascii_case("tequila-launcher.exe")
+            n.eq_ignore_ascii_case("sub-box.exe")
+                || n.eq_ignore_ascii_case("sub-box-launcher.exe")
+                || n.eq_ignore_ascii_case("tequila-launcher.exe")
                 || n.eq_ignore_ascii_case("vodka-launcher.exe")
                 || n.eq_ignore_ascii_case("larp-launcher.exe")
         });
@@ -401,11 +405,11 @@ pub fn validate_path(key: &str, path: &Path) -> Result<()> {
                     && path
                         .extension()
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")),
-                "Select the TEQUILA executable (tequila.exe)"
+                "Select the Subzki runtime executable (subzki.exe)"
             );
             ensure!(
                 !is_launcher_exe(path),
-                "That is the launcher itself (tequila-launcher.exe). Select tequila.exe instead."
+                "That is the launcher itself (sub-box-launcher.exe). Select the Subzki runtime executable instead."
             );
         }
         "dataDir" => {
@@ -445,19 +449,23 @@ pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
     if is_legacy_name
         && let Some(parent) = paths.larp_exe.parent()
     {
-        let sibling = parent.join("tequila.exe");
-        if sibling.is_file() {
-            paths.larp_exe = sibling;
-            return true;
+        for name in ["subzki.exe", "tequila.exe"] {
+            let sibling = parent.join(name);
+            if sibling.is_file() {
+                paths.larp_exe = sibling;
+                return true;
+            }
         }
     }
     if (paths.larp_exe.as_os_str().is_empty() || !paths.larp_exe.is_file())
         && let Some(dir) = beside
     {
-        let beside_tequila = dir.join("tequila.exe");
-        if beside_tequila.is_file() {
-            paths.larp_exe = beside_tequila;
-            return true;
+        for name in ["subzki.exe", "tequila.exe"] {
+            let beside_runtime = dir.join(name);
+            if beside_runtime.is_file() {
+                paths.larp_exe = beside_runtime;
+                return true;
+            }
         }
     }
     false
@@ -557,18 +565,27 @@ mod tests {
     }
 
     #[test]
-    fn migrates_legacy_larp_exe_to_tequila_exe() {
+    fn migrates_legacy_runtime_exe_to_subzki_or_tequila_exe() {
         let dir = tempfile::tempdir().unwrap();
         let legacy = dir.path().join("larp.exe");
         let tequila = dir.path().join("tequila.exe");
         fs::write(&legacy, b"old").unwrap();
         fs::write(&tequila, b"new").unwrap();
         let mut paths = Paths {
-            larp_exe: legacy,
+            larp_exe: legacy.clone(),
             ..Paths::default()
         };
         assert!(migrate_core_exe(&mut paths, None));
         assert_eq!(paths.larp_exe, tequila);
+        // A Subzki runtime beside a legacy executable name takes priority.
+        let subzki = dir.path().join("subzki.exe");
+        fs::write(&subzki, b"subzki").unwrap();
+        let mut paths = Paths {
+            larp_exe: legacy,
+            ..Paths::default()
+        };
+        assert!(migrate_core_exe(&mut paths, None));
+        assert_eq!(paths.larp_exe, subzki);
     }
 
     #[test]

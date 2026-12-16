@@ -16,12 +16,15 @@ use zip::ZipArchive;
 
 use crate::{config::Config, process};
 
-pub const REPO: &str = match option_env!("TEQUILA_UPDATE_REPO") {
+/// GitHub `owner/repo` that publishes Sub-Box release archives. Empty by
+/// default: no Sub-Box release channel exists yet, so update checks report
+/// "not configured" instead of contacting an upstream project's releases.
+pub const REPO: &str = match option_env!("SUB_BOX_UPDATE_REPO") {
     Some(r) => r,
-    None => "recompdev/tequila",
+    None => "",
 };
 
-/// Where releases are published when `TEQUILA_UPDATE_REPO` is configured at build time.
+/// Where releases are published when `SUB_BOX_UPDATE_REPO` is configured at build time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     GitHub,
@@ -46,7 +49,7 @@ impl Source {
         }
     }
 }
-pub const ASSET_NAME: &str = "tequila-win64.zip";
+pub const ASSET_NAME: &str = "sub-box-win64.zip";
 pub const CHECKSUMS_NAME: &str = "SHA256SUMS.txt";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -201,7 +204,7 @@ fn http_client(timeout: Duration) -> Result<Client> {
     Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .timeout(timeout)
-        .user_agent(format!("TEQUILA-Launcher/{CURRENT_VERSION}"))
+        .user_agent(format!("Sub-Box-Launcher/{CURRENT_VERSION}"))
         .build()
         .context("Creating HTTP client for updater")
 }
@@ -227,16 +230,16 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(os)
 }
 
-/// The latest release, from GitHub when `TEQUILA_UPDATE_REPO` is configured.
+/// The latest release, from GitHub when `Sub-Box_UPDATE_REPO` is configured.
 pub fn check() -> Result<UpdateInfo> {
     if REPO.is_empty() {
         return Ok(UpdateInfo {
             current_version: CURRENT_VERSION.to_owned(),
             latest_version: CURRENT_VERSION.to_owned(),
             update_available: false,
-            release_name: format!("TEQUILA v{CURRENT_VERSION}"),
-            release_url: "https://github.com/skuza-oss/vodka".to_owned(),
-            notes: "Standalone Tequila community build (auto-update repository not configured).".to_owned(),
+            release_name: format!("Sub-Box v{CURRENT_VERSION}"),
+            release_url: String::new(),
+            notes: "No Sub-Box update channel is configured for this build.".to_owned(),
             asset_url: None,
             asset_size: None,
             checksums_url: None,
@@ -258,7 +261,7 @@ fn check_source(source: Source) -> Result<UpdateInfo> {
     let name = source.name();
     let response = request
         .send()
-        .with_context(|| format!("Checking {name} for TEQUILA updates"))?;
+        .with_context(|| format!("Checking {name} for Sub-Box updates"))?;
     ensure!(
         response.status().is_success(),
         "{name} returned HTTP {}",
@@ -327,7 +330,7 @@ fn download_verified_zip(
     let asset_url = info
         .asset_url
         .as_deref()
-        .context("Release is missing tequila-win64.zip")?;
+        .context("Release is missing sub-box-win64.zip")?;
     ensure!(
         allowed_update_url(asset_url),
         "Refusing download from an unknown host"
@@ -365,14 +368,14 @@ fn download_verified_zip(
     emit_progress(
         app,
         "downloading",
-        format!("Downloading TEQUILA v{}…", info.latest_version),
+        format!("Downloading Sub-Box v{}…", info.latest_version),
         0,
         info.asset_size,
     );
     let mut response = client
         .get(asset_url)
         .send()
-        .context("Downloading tequila-win64.zip")?;
+        .context("Downloading sub-box-win64.zip")?;
     ensure!(
         response.status().is_success(),
         "Update download returned HTTP {}",
@@ -409,7 +412,7 @@ fn download_verified_zip(
             emit_progress(
                 app,
                 "downloading",
-                format!("Downloading TEQUILA v{}…", info.latest_version),
+                format!("Downloading Sub-Box v{}…", info.latest_version),
                 downloaded,
                 total,
             );
@@ -435,7 +438,7 @@ fn download_verified_zip(
     Ok(temp)
 }
 
-/// Relative path allowed to be extracted from a TEQUILA release archive.
+/// Relative path allowed to be extracted from a Sub-Box release archive.
 /// Never touches `data/`, `cache/`, runtime DLL folders, `launcher-config.json`, or game files.
 fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
     let normalized = raw.replace('\\', "/");
@@ -456,7 +459,7 @@ fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
     let second = iter.next();
     match (first, second) {
         (
-            "tequila.exe" | "tequila-launcher.exe" | "LICENSE" | "README.md"
+            "subzki.exe" | "sub-box-launcher.exe" | "LICENSE" | "README.md"
             | "CHANGELOG.md",
             None,
         ) => Some(clean),
@@ -485,7 +488,7 @@ fn write_atomic_file(dest: &Path, bytes: &[u8]) -> Result<()> {
             if dest.exists() {
                 fs::remove_file(dest).with_context(|| {
                     format!(
-                        "Could not replace {} — close TEQUILA / the game before updating",
+                        "Could not replace {} — close Sub-Box / the game before updating",
                         dest.display()
                     )
                 })?;
@@ -499,7 +502,7 @@ fn write_atomic_file(dest: &Path, bytes: &[u8]) -> Result<()> {
 
 // Keep the previous package until the new launcher actually starts.
 // Publish the rollback directory with one rename, before the first live write.
-const JOURNAL: &str = ".tequila-rollback";
+const JOURNAL: &str = ".subbox-rollback";
 #[derive(Serialize, Deserialize)]
 struct Journal {
     launcher_sha: String,
@@ -509,8 +512,8 @@ struct Journal {
 
 fn install_lock(root: &Path) -> Result<File> {
     let file = File::options().read(true).write(true).create(true).truncate(false)
-        .open(root.join(".tequila-install.lock"))?;
-    file.try_lock().context("Another TEQUILA installation is running")?;
+        .open(root.join(".subbox-install.lock"))?;
+    file.try_lock().context("Another Sub-Box installation is running")?;
     Ok(file)
 }
 
@@ -519,7 +522,7 @@ fn sha_hex(bytes: &[u8]) -> String {
 }
 
 fn plan_rollback(root: &Path, launcher_sha: &str, paths: &[PathBuf]) -> Result<()> {
-    let temp = tempfile::Builder::new().prefix(".tequila-backup-").tempdir_in(root)?;
+    let temp = tempfile::Builder::new().prefix(".subbox-backup-").tempdir_in(root)?;
     let mut files = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for path in paths {
@@ -556,7 +559,7 @@ fn recover(root: &Path, launched: Option<&Path>) -> Result<()> {
     if !committed {
         for (i, (path, old)) in info.files.iter().enumerate().rev() {
             let checked = allowed_release_entry(path.to_str().context("Invalid update path")?);
-            ensure!(checked.as_ref() == Some(path) && path != Path::new("tequila-launcher.exe"),
+            ensure!(checked.as_ref() == Some(path) && path != Path::new("sub-box-launcher.exe"),
                 "Unexpected rollback destination");
             let dest = root.join(path);
             if let Some(expected) = old {
@@ -571,7 +574,7 @@ fn recover(root: &Path, launched: Option<&Path>) -> Result<()> {
         }
     }
     // A second interruption during cleanup can only leave an inert temp dir.
-    let retired = tempfile::Builder::new().prefix(".tequila-done-").tempdir_in(root)?;
+    let retired = tempfile::Builder::new().prefix(".subbox-done-").tempdir_in(root)?;
     fs::rename(dir, retired.path().join("completed"))?;
     Ok(())
 }
@@ -581,7 +584,7 @@ pub fn recover_installation() -> Result<()> {
     let root = exe.parent().context("Missing install directory")?;
     if root.join(JOURNAL).try_exists()? {
         let _lock = install_lock(root)?;
-        recover(root, Some(&exe)).context("Restoring an interrupted TEQUILA update")?;
+        recover(root, Some(&exe)).context("Restoring an interrupted Sub-Box update")?;
     }
     Ok(())
 }
@@ -622,10 +625,10 @@ fn self_replace_executable(current_exe: &Path, new_bytes: &[u8]) -> Result<()> {
 }
 
 /// Extract validated payload entries from `archive_file` into `install_dir`.
-/// Returns any new `tequila-launcher.exe` bytes separately so the caller can perform
-/// self-replacement only after every non-launcher file (including `tequila.exe`) succeeds.
+/// Returns any new `sub-box-launcher.exe` bytes separately so the caller can perform
+/// self-replacement only after every non-launcher file (including `subzki.exe`) succeeds.
 fn apply_archive(archive_file: File, install_dir: &Path) -> Result<(Option<Vec<u8>>, bool)> {
-    ensure!(!install_dir.join(JOURNAL).try_exists()?, "Restart TEQUILA to recover the previous update");
+    ensure!(!install_dir.join(JOURNAL).try_exists()?, "Restart Sub-Box to recover the previous update");
     let mut archive = ZipArchive::new(archive_file).context("Opening downloaded ZIP archive")?;
     let mut entries: Vec<(PathBuf, Vec<u8>)> = Vec::new();
     let mut launcher_bytes: Option<Vec<u8>> = None;
@@ -655,10 +658,10 @@ fn apply_archive(archive_file: File, install_dir: &Path) -> Result<(Option<Vec<u
             "Archive member {} exceeded size limit",
             rel.display()
         );
-        if rel == Path::new("tequila-launcher.exe") {
+        if rel == Path::new("sub-box-launcher.exe") {
             launcher_bytes = Some(bytes);
         } else {
-            if rel == Path::new("tequila.exe") {
+            if rel == Path::new("subzki.exe") {
                 installed_vodka_exe = true;
             }
             entries.push((rel, bytes));
@@ -667,12 +670,12 @@ fn apply_archive(archive_file: File, install_dir: &Path) -> Result<(Option<Vec<u
 
     ensure!(
         !entries.is_empty() || launcher_bytes.is_some(),
-        "Downloaded release archive contained no TEQUILA files"
+        "Downloaded release archive contained no Sub-Box files"
     );
 
-    // Replace tequila.exe first so if an external game process holds a lock we abort cleanly
+    // Replace subzki.exe first so if an external game process holds a lock we abort cleanly
     // before touching shader-replace/ or the launcher executable.
-    entries.sort_by_key(|(rel, _)| if rel == Path::new("tequila.exe") { 0 } else { 1 });
+    entries.sort_by_key(|(rel, _)| if rel == Path::new("subzki.exe") { 0 } else { 1 });
 
     // Track shipped shader-replace/ files so retired .dxil/.views files left over from
     // older releases are pruned once the new release is written.
@@ -720,7 +723,7 @@ fn apply_archive(archive_file: File, install_dir: &Path) -> Result<(Option<Vec<u
 pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path) -> Result<UpdateInfo> {
     let info = check()?;
     if !info.update_available {
-        bail!("TEQUILA v{} is already up to date", info.current_version);
+        bail!("Sub-Box v{} is already up to date", info.current_version);
     }
 
     let current_exe = std::env::current_exe().context("Locating current launcher executable")?;
@@ -729,12 +732,12 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path) -> Res
             .parent()
             .map(Path::to_owned)
             .or_else(|| current_exe.parent().map(Path::to_owned))
-            .context("Could not determine TEQUILA install directory")?
+            .context("Could not determine Sub-Box install directory")?
     } else {
         current_exe
             .parent()
             .map(Path::to_owned)
-            .context("Could not determine TEQUILA install directory")?
+            .context("Could not determine Sub-Box install directory")?
     };
 
     let client = http_client(Duration::from_secs(300))?;
@@ -743,7 +746,7 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path) -> Res
     emit_progress(
         app,
         "installing",
-        format!("Installing TEQUILA v{}…", info.latest_version),
+        format!("Installing Sub-Box v{}…", info.latest_version),
         0,
         None,
     );
@@ -776,7 +779,7 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path) -> Res
 
     let mut relaunch_target = current_exe.clone();
     if let Some(new_launcher) = launcher_bytes {
-        let canonical_launcher = install_dir.join("tequila-launcher.exe");
+        let canonical_launcher = install_dir.join("sub-box-launcher.exe");
         if canonical_launcher != current_exe {
             let _ = write_atomic_file(&canonical_launcher, &new_launcher);
             relaunch_target = canonical_launcher;
@@ -786,7 +789,7 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path) -> Res
     emit_progress(
         app,
         "restarting",
-        format!("Updated to v{} — restarting TEQUILA…", info.latest_version),
+        format!("Updated to v{} — restarting Sub-Box…", info.latest_version),
         0,
         None,
     );
@@ -823,33 +826,33 @@ mod tests {
     fn live_self_replace_and_relaunch() {
         const NAME: &str = "updater::tests::live_self_replace_and_relaunch";
         let exe = std::env::current_exe().unwrap();
-        if exe.file_name().is_some_and(|n| n == "tequila-launcher.exe")
-            && exe.parent().unwrap().file_name().is_some_and(|n| n.to_string_lossy().starts_with("tequila-test-"))
+        if exe.file_name().is_some_and(|n| n == "sub-box-launcher.exe")
+            && exe.parent().unwrap().file_name().is_some_and(|n| n.to_string_lossy().starts_with("subbox-test-"))
         {
             let root = exe.parent().unwrap();
             if root.join(JOURNAL).exists() {
                 recover_installation().unwrap();
                 assert!(!root.join(JOURNAL).exists());
-                assert_eq!(fs::read(root.join("tequila.exe")).unwrap(), b"new core");
+                assert_eq!(fs::read(root.join("subzki.exe")).unwrap(), b"new core");
                 fs::write(root.join("restarted"), b"ok").unwrap();
                 return;
             }
             let mut bytes = fs::read(&exe).unwrap();
             // Harmless PE overlay distinguishes the two process images.
-            bytes.extend_from_slice(b"TEQUILA test fixture");
+            bytes.extend_from_slice(b"Sub-Box test fixture");
             let lock = install_lock(root).unwrap();
-            plan_rollback(root, &sha_hex(&bytes), &[PathBuf::from("tequila.exe")]).unwrap();
-            write_atomic_file(&root.join("tequila.exe"), b"new core").unwrap();
+            plan_rollback(root, &sha_hex(&bytes), &[PathBuf::from("subzki.exe")]).unwrap();
+            write_atomic_file(&root.join("subzki.exe"), b"new core").unwrap();
             fs::write(root.join(JOURNAL).join("complete"), b"").unwrap();
             self_replace_executable(&exe, &bytes).unwrap();
             drop(lock);
             assert!(process::command(&exe).args(["--exact", NAME]).status().unwrap().success());
             return;
         }
-        let temp = tempfile::Builder::new().prefix("tequila-test-").tempdir().unwrap();
-        let target = temp.path().join("tequila-launcher.exe");
+        let temp = tempfile::Builder::new().prefix("subbox-test-").tempdir().unwrap();
+        let target = temp.path().join("sub-box-launcher.exe");
         fs::copy(exe, &target).unwrap();
-        fs::write(temp.path().join("tequila.exe"), b"old core").unwrap();
+        fs::write(temp.path().join("subzki.exe"), b"old core").unwrap();
         assert!(process::command(&target).args(["--exact", NAME]).status().unwrap().success());
         assert_eq!(fs::read(temp.path().join("restarted")).unwrap(), b"ok");
         assert!(append_suffix(&target, ".old").is_file());
@@ -859,12 +862,12 @@ mod tests {
     fn recovery_is_repeatable_and_keeps_the_active_release_coherent() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let core = root.join("tequila.exe");
-        let launcher = root.join("tequila-launcher.exe");
+        let core = root.join("subzki.exe");
+        let launcher = root.join("sub-box-launcher.exe");
         let added = root.join("README.md");
         fs::write(&core, b"original").unwrap();
         fs::write(&launcher, b"old launcher").unwrap();
-        let paths = vec![PathBuf::from("tequila.exe"), PathBuf::from("README.md")];
+        let paths = vec![PathBuf::from("subzki.exe"), PathBuf::from("README.md")];
         plan_rollback(root, &sha_hex(b"next"), &paths).unwrap();
         fs::write(&core, b"incomplete").unwrap();
         fs::write(&added, b"partial").unwrap();
@@ -886,11 +889,11 @@ mod tests {
     #[test]
     fn parses_sha256sums_lines() {
         let hash = "6d8e088e9e26c112fccf49f4655b974637f537947412da59fe8942ec71a720ae";
-        let text = format!("# release sums\n{hash}  tequila-win64.zip\n");
+        let text = format!("# release sums\n{hash}  sub-box-win64.zip\n");
         assert_eq!(parse_checksum(&text, ASSET_NAME).as_deref(), Some(hash));
-        let star = format!("{} *dist/tequila-win64.zip\n", hash.to_uppercase());
+        let star = format!("{} *dist/sub-box-win64.zip\n", hash.to_uppercase());
         assert_eq!(parse_checksum(&star, ASSET_NAME).as_deref(), Some(hash));
-        assert_eq!(parse_checksum("badhash  tequila-win64.zip", ASSET_NAME), None);
+        assert_eq!(parse_checksum("badhash  sub-box-win64.zip", ASSET_NAME), None);
     }
 
     #[test]
@@ -906,9 +909,9 @@ mod tests {
             let f = File::create(&zip_path).unwrap();
             let mut zw = zip::ZipWriter::new(f);
             let opts = SimpleFileOptions::default();
-            zw.start_file("tequila.exe", opts).unwrap();
-            zw.write_all(b"NEW-TEQUILA-CORE").unwrap();
-            zw.start_file("tequila-launcher.exe", opts).unwrap();
+            zw.start_file("subzki.exe", opts).unwrap();
+            zw.write_all(b"NEW-Sub-Box-CORE").unwrap();
+            zw.start_file("sub-box-launcher.exe", opts).unwrap();
             zw.write_all(b"NEW-LAUNCHER").unwrap();
             zw.start_file("shader-replace/0123456789abcdef.pixel.dxil", opts)
                 .unwrap();
@@ -925,7 +928,7 @@ mod tests {
             apply_archive(File::open(&zip_path).unwrap(), dir.path()).unwrap();
         assert!(installed_tequila);
         assert_eq!(launcher.as_deref(), Some(b"NEW-LAUNCHER".as_slice()));
-        assert_eq!(fs::read(dir.path().join("tequila.exe")).unwrap(), b"NEW-TEQUILA-CORE");
+        assert_eq!(fs::read(dir.path().join("subzki.exe")).unwrap(), b"NEW-Sub-Box-CORE");
         assert_eq!(
             fs::read(dir.path().join("shader-replace/0123456789abcdef.pixel.dxil")).unwrap(),
             b"SHADER"

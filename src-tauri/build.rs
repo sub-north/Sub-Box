@@ -28,14 +28,14 @@ fn emit_shipped_shaders() {
 
 fn main() {
     println!("cargo:rerun-if-changed=icons/icon.ico");
-    // Release identity checked by build scripts (see apps/larp/build.rs).
+    // Release identity embedded in the launcher binary.
+    println!("cargo:rerun-if-env-changed=SUB_BOX_BUILD_ID");
     println!("cargo:rerun-if-env-changed=TEQUILA_BUILD_ID");
-    println!("cargo:rerun-if-env-changed=VODKA_BUILD_ID");
-    let id = env::var("TEQUILA_BUILD_ID")
+    let id = env::var("SUB_BOX_BUILD_ID")
         .ok()
         .filter(|v| !v.is_empty())
-        .or_else(|| env::var("VODKA_BUILD_ID").ok().filter(|v| !v.is_empty()));
-    println!("cargo:rustc-env=TEQUILA_BUILD_ID={}", id.as_deref().unwrap_or("0.2.0-dev"));
+        .or_else(|| env::var("TEQUILA_BUILD_ID").ok().filter(|v| !v.is_empty()));
+    println!("cargo:rustc-env=SUB_BOX_BUILD_ID={}", id.as_deref().unwrap_or("0.1.0-dev"));
     emit_shipped_shaders();
     tauri_build::build();
 }

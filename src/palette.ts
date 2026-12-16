@@ -36,49 +36,26 @@ export const CORE_TOKEN_KEYS = ['bg', 'surface', 'fg', 'accent'] as const
 
 export const PALETTE_PRESETS: PalettePreset[] = [
   {
-    id: 'sunset',
-    backendPreset: 'sunset',
-    name: 'Vice Album',
-    tagline: 'Midnight cobalt blue, neon pink & silver chrome',
+    id: 'subbox',
+    backendPreset: 'subbox',
+    name: 'Sub-Box',
+    tagline: 'Black, deep purple & chrome accents',
     scheme: 'dark',
     tokens: {
-      bg: '#07142b',
-      'bg-elevated': '#0b1d3d',
-      surface: '#112954',
-      'surface-hover': '#17376e',
-      border: '#1e3e78',
-      'border-strong': '#3968b8',
-      fg: '#f3f7ff',
-      'fg-muted': '#a9c2e8',
-      'fg-subtle': '#6d8cc0',
-      accent: '#ff74be',
-      'accent-fg': '#07142b',
-      ok: '#5eead4',
+      bg: '#07060c',
+      'bg-elevated': '#0e0b18',
+      surface: '#171226',
+      'surface-hover': '#211a36',
+      border: '#2c2344',
+      'border-strong': '#6d4bd8',
+      fg: '#f4f1fb',
+      'fg-muted': '#b9aed4',
+      'fg-subtle': '#7f739c',
+      accent: '#8b5cf6',
+      'accent-fg': '#0b0714',
+      ok: '#34d399',
       warn: '#fbbf24',
       danger: '#fb7185',
-    },
-  },
-  {
-    id: 'ember',
-    backendPreset: 'ember',
-    name: 'Ember',
-    tagline: 'Dark volcanic charcoal & orange',
-    scheme: 'dark',
-    tokens: {
-      bg: '#0c0b0a',
-      'bg-elevated': '#141210',
-      surface: '#1c1917',
-      'surface-hover': '#26221f',
-      border: '#2a2522',
-      'border-strong': '#433b35',
-      fg: '#f5f2ee',
-      'fg-muted': '#a89f96',
-      'fg-subtle': '#736a62',
-      accent: '#f97316',
-      'accent-fg': '#140900',
-      ok: '#4ade80',
-      warn: '#fbbf24',
-      danger: '#f87171',
     },
   },
   {
@@ -228,7 +205,8 @@ export function detectActivePreset(theme: Theme): PresetId {
   const found = PALETTE_PRESETS.find(
     preset => preset.id !== 'ink' && preset.backendPreset === theme.preset,
   )
-  return found ? found.id : 'sunset'
+  // Unknown or legacy presets (sunset, ember) resolve to the Sub-Box default.
+  return found ? found.id : 'subbox'
 }
 
 export function hasCustomTokenOverrides(theme: Theme): boolean {
@@ -294,5 +272,5 @@ export function formatCssTokensSnippet(theme: Theme): string {
   const active = getPreset(detectActivePreset(theme))
   const resolved = resolveEffectiveTokens(theme)
   const lines = THEME_TOKENS.map(({ key }) => `  --${key}: ${resolved[key]};`)
-  return `/* TEQUILA Launcher — ${active.name} Palette */\n:root {\n  color-scheme: ${active.scheme};\n${lines.join('\n')}\n}\n`
+  return `/* Sub-Box Launcher — ${active.name} Palette */\n:root {\n  color-scheme: ${active.scheme};\n${lines.join('\n')}\n}\n`
 }

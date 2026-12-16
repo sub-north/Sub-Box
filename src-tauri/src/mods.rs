@@ -75,7 +75,7 @@ fn folder_to_open(config: &Config) -> Result<PathBuf> {
     if !dir.is_dir() {
         ensure!(
             larp_modman::game_folder_of(&dir).is_none(),
-            "tequila.exe is inside the game folder, where Tequila never writes"
+            "the runtime executable is inside the game folder, where Sub-Box never writes"
         );
         fs::create_dir_all(&dir).context("Creating the mods folder")?;
     }

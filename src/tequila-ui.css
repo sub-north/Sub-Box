@@ -1001,3 +1001,232 @@
     display: none;
   }
 }
+
+/* ============================================================================
+ * Sub-Box identity — black / deep purple surfaces, chrome S mark, purple accents
+ * Token-driven so every Palette Studio preset keeps its own contrast.
+ * ============================================================================ */
+
+.brand-logo-img,
+.teq-hero-logo {
+  aspect-ratio: 1 / 1;
+  object-fit: contain;
+}
+
+.brand-logo-img {
+  height: 34px;
+  width: 34px;
+}
+
+.teq-hero-logo {
+  height: 58px;
+  width: 58px;
+  filter:
+    drop-shadow(0 6px 16px rgba(2, 1, 8, 0.86))
+    drop-shadow(0 0 16px color-mix(in srgb, var(--accent) 42%, transparent));
+}
+
+/* Chrome wordmark next to the metallic S mark */
+.brand-logo-fallback {
+  display: inline-block;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 21px;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  background: linear-gradient(180deg, #ffffff 0%, #d3dae8 34%, #8d97ad 54%, #f3f6fb 72%, #a7b1c5 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 1px 6px color-mix(in srgb, var(--accent) 38%, transparent));
+}
+
+.teq-hero-fallback {
+  display: inline-block;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 40px;
+  line-height: 1;
+  letter-spacing: -0.015em;
+  background: linear-gradient(180deg, #ffffff 0%, #d6dcea 32%, #8d97ad 52%, #f5f7fc 70%, #a9b3c7 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter:
+    drop-shadow(0 4px 14px rgba(2, 1, 8, 0.78))
+    drop-shadow(0 0 14px color-mix(in srgb, var(--accent) 36%, transparent));
+}
+
+/* Light presets keep readable solid ink for the wordmark and show the mark */
+:root[data-theme="paper"] .brand-logo-fallback,
+:root[data-theme="chalk"] .brand-logo-fallback,
+:root[data-theme="paper"] .teq-hero-fallback,
+:root[data-theme="chalk"] .teq-hero-fallback {
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  color: var(--fg);
+  filter: none;
+}
+
+:root[data-theme="paper"] .brand-logo-img,
+:root[data-theme="chalk"] .brand-logo-img,
+:root[data-theme="paper"] .teq-hero-logo,
+:root[data-theme="chalk"] .teq-hero-logo {
+  display: block;
+}
+
+/* Hero: deep purple / black studio backdrop built from theme tokens */
+.teq-hero {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--fg) 10%, transparent),
+    0 18px 44px rgba(2, 1, 8, 0.55);
+}
+
+.teq-hero-bg {
+  background:
+    radial-gradient(540px 280px at 88% 16%, color-mix(in srgb, var(--accent) 44%, transparent) 0%, transparent 68%),
+    radial-gradient(440px 250px at 10% 100%, color-mix(in srgb, var(--border-strong) 52%, transparent) 0%, transparent 72%),
+    linear-gradient(135deg, var(--bg) 0%, var(--bg-elevated) 50%, var(--surface) 100%);
+  opacity: 1;
+}
+
+.teq-hero-bg::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    112deg,
+    transparent 0%,
+    color-mix(in srgb, #e2e8f0 6%, transparent) 40%,
+    color-mix(in srgb, #ffffff 16%, transparent) 49%,
+    color-mix(in srgb, #e2e8f0 5%, transparent) 57%,
+    transparent 72%
+  );
+}
+
+.teq-hero-scrim {
+  background: linear-gradient(
+    96deg,
+    color-mix(in srgb, var(--bg) 94%, transparent) 0%,
+    color-mix(in srgb, var(--bg-elevated) 74%, transparent) 46%,
+    color-mix(in srgb, var(--surface) 28%, transparent) 78%,
+    color-mix(in srgb, var(--bg) 58%, transparent) 100%
+  );
+}
+
+.teq-hero-chip {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+}
+
+.hero-status-pill {
+  background: color-mix(in srgb, var(--bg) 74%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+}
+
+.hero-status-pill:hover {
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
+}
+
+.teq-shaders-btn {
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
+  color: var(--fg);
+}
+
+.teq-shaders-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--surface-hover) 94%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 62%, var(--border));
+  color: var(--fg);
+}
+
+/* Sub-Box shell chrome: black glass header, purple selected tab, violet glow */
+:root[data-theme="subbox"] .app-frame {
+  background:
+    radial-gradient(680px 320px at 100% 0%, rgba(139, 92, 246, 0.14), transparent 68%),
+    radial-gradient(620px 420px at 0% 100%, rgba(76, 29, 149, 0.2), transparent 72%),
+    linear-gradient(180deg, #08060f 0%, #07060c 52%, #0a0714 100%);
+}
+
+:root[data-theme="subbox"] .app-frame::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, #3b1d82 0%, #8b5cf6 32%, #e9d5ff 52%, #a78bfa 72%, #4c1d95 100%);
+  z-index: 50;
+  pointer-events: none;
+}
+
+:root[data-theme="subbox"] .top-nav {
+  background: linear-gradient(90deg, rgba(7, 6, 12, 0.97) 0%, rgba(14, 11, 24, 0.95) 55%, rgba(18, 11, 34, 0.97) 100%);
+  border-bottom: 1px solid rgba(167, 139, 250, 0.18);
+}
+
+:root[data-theme="subbox"] .top-tabs {
+  background: rgba(10, 7, 20, 0.78);
+  border: 1px solid rgba(167, 139, 250, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+:root[data-theme="subbox"] .top-tab[aria-selected="true"] {
+  background: linear-gradient(135deg, #a78bfa 0%, #7c3aed 52%, #4c1d95 100%);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 4px 16px rgba(124, 58, 237, 0.4);
+}
+
+:root[data-theme="subbox"] .top-tab[aria-selected="true"] .nav-pill {
+  background: rgba(7, 6, 12, 0.55);
+  color: #ffffff;
+}
+
+:root[data-theme="subbox"] .btn.primary {
+  background: linear-gradient(135deg, #a78bfa 0%, #7c3aed 54%, #5b21b6 100%);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 4px 18px rgba(124, 58, 237, 0.34);
+}
+
+:root[data-theme="subbox"] .btn.primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #b9a2ff 0%, #8b5cf6 54%, #6d28d9 100%);
+}
+
+:root[data-theme="subbox"] .workspace {
+  background:
+    radial-gradient(620px 340px at 94% 0%, rgba(139, 92, 246, 0.16) 0%, transparent 72%),
+    radial-gradient(560px 400px at 4% 100%, rgba(76, 29, 149, 0.2) 0%, transparent 76%),
+    linear-gradient(165deg, #0a0714 0%, #07060c 56%, #0b0817 100%);
+  border-top: 1px solid rgba(167, 139, 250, 0.14);
+}
+
+:root[data-theme="subbox"] .page-title b {
+  background: linear-gradient(90deg, #ffffff 0%, #d8ccff 48%, #a78bfa 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+:root[data-theme="subbox"] .actionbar {
+  background: linear-gradient(90deg, rgba(7, 6, 12, 0.98) 0%, rgba(17, 11, 32, 0.98) 100%);
+  border-top: 1px solid rgba(167, 139, 250, 0.18);
+}
+
+:root[data-theme="subbox"] .segmented {
+  background: rgba(5, 4, 10, 0.82);
+  box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.16);
+}
+
+:root[data-theme="subbox"] .seg-btn[aria-pressed="true"] {
+  background: linear-gradient(135deg, #a78bfa 0%, #7c3aed 54%, #5b21b6 100%);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 2px 10px rgba(124, 58, 237, 0.32);
+}
+
+:root[data-theme="subbox"] .switch input:checked + .switch-track {
+  background: linear-gradient(135deg, #a78bfa 0%, #7c3aed 60%, #5b21b6 100%);
+  box-shadow: 0 0 12px rgba(124, 58, 237, 0.45);
+}

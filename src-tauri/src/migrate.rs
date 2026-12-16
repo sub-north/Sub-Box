@@ -421,7 +421,7 @@ pub fn import_from_vodka(
 
     ensure!(
         src_root_c != teq_base_c && src_data_c != teq_data_c,
-        "The selected folder is already TEQUILA's own profile folder"
+        "The selected folder is already Sub-Box's own profile folder"
     );
 
     let backup_path = backup_tequila_profile(tequila_base, &current_config)?;
@@ -722,7 +722,7 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert!(err.to_string().contains("already TEQUILA's own"));
+        assert!(err.to_string().contains("already Sub-Box's own"));
     }
 
     #[test]

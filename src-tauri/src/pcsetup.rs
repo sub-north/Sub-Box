@@ -359,10 +359,14 @@ fn check_gpu(facts: &Facts) -> Check {
             "gpu",
             title,
             Status::Warn,
-            format!("{vram}. TEQUILA is tuned and tested on NVIDIA only; AMD cards often crash in the shader compiler. LarpCity has a separate AMD build."),
-        )
-        .fix("Open LarpCity releases", false, false),
-        _ => Check::new("gpu", title, Status::Warn, format!("{vram}. TEQUILA is tuned and tested on NVIDIA only.")),
+            format!("{vram}. The Subzki runtime targets NVIDIA RTX; AMD cards are not supported and often hit shader-compiler crashes."),
+        ),
+        _ => Check::new(
+            "gpu",
+            title,
+            Status::Warn,
+            format!("{vram}. The Subzki runtime targets NVIDIA RTX; this GPU vendor is not supported."),
+        ),
     }
 }
 
@@ -407,7 +411,7 @@ fn check_nvprofile(facts: &Facts, exe: &Path, root: &Path) -> Option<Check> {
     let title = "NVIDIA shader cache profile";
     let code = command(exe).current_dir(root).arg("nvprofile").status().ok()?.code();
     Some(match code {
-        Some(0) => Check::new("nvprofile", title, Status::Ok, "The driver's shader heap is raised for tequila.exe (fewer 0x887A0005 device resets)."),
+        Some(0) => Check::new("nvprofile", title, Status::Ok, "The driver's shader heap is raised for the selected runtime executable (fewer 0x887A0005 device resets)."),
         Some(2) => Check::new("nvprofile", title, Status::Warn, "The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.")
             .fix("Apply NVIDIA profile", true, false),
         _ => Check::new("nvprofile", title, Status::Info, "Could not be checked."),
@@ -422,7 +426,7 @@ fn check_gpu_preference(facts: &Facts, exe: &Path) -> Option<Check> {
     if facts.adapters < 2 || !exe.is_file() {
         return None;
     }
-    let title = "GPU used by tequila.exe";
+    let title = "GPU used by the Subzki runtime";
     Some(if gpu_pref_value(exe).is_some_and(|v| v.contains("GpuPreference=2")) {
         Check::new("gpupref", title, Status::Ok, "Set to High performance.")
     } else {
@@ -533,7 +537,7 @@ fn check_shader_replace(config: &Config, root: &Path) -> Check {
             "shaders",
             title,
             Status::Bad,
-            "Missing shader-replace folder next to tequila.exe. Extract the full tequila-win64.zip archive (including shader-replace) into one folder.",
+            "Missing shader-replace folder next to the Subzki runtime. Extract the full Subzki runtime archive (including shader-replace) into one folder.",
         );
     };
     let audit = audit_shader_replace(&dir);
@@ -550,7 +554,7 @@ fn check_shader_replace(config: &Config, root: &Path) -> Check {
             )
         } else {
             format!(
-                "Found {n} unrecognized extra file(s) in shader-replace. Clean them so only TEQUILA's shipped shaders remain."
+                "Found {n} unrecognized extra file(s) in shader-replace. Clean them so only the shipped shader set remains."
             )
         };
         let status = if audit.has_victory_marker || audit.foreign_dxil > 0 {
@@ -565,14 +569,14 @@ fn check_shader_replace(config: &Config, root: &Path) -> Check {
             "shaders",
             title,
             Status::Bad,
-            "The shader-replace folder has no TEQUILA shader files. Re-extract shader-replace from tequila-win64.zip.",
+            "The shader-replace folder has no shipped Subzki shader files. Re-extract shader-replace from the Subzki runtime archive.",
         );
     }
     Check::new(
         "shaders",
         title,
         Status::Ok,
-        format!("Clean ({} TEQUILA shader files, no foreign shader packs).", audit.vodka_files),
+        format!("Clean ({} shipped shader files, no foreign shader packs).", audit.vodka_files),
     )
 }
 
@@ -603,7 +607,7 @@ fn check_controllers(procs: &[String]) -> Check {
             "remappers",
             title,
             Status::Ok,
-            "None running. If buttons still feel swapped, turn off Steam Input for TEQUILA (when added to Steam) and the controller's own remap app (e.g. SCUF).",
+            "None running. If buttons still feel swapped, turn off Steam Input for the runtime (when added to Steam) and the controller's own remap app (e.g. SCUF).",
         )
     } else {
         Check::new(
@@ -611,7 +615,7 @@ fn check_controllers(procs: &[String]) -> Check {
             title,
             Status::Warn,
             format!(
-                "{} running: it can swap triggers and bumpers or send each button twice. Close it while playing (TEQUILA reads Xbox, PlayStation and most pads directly).",
+                "{} running: it can swap triggers and bumpers or send each button twice. Close it while playing (Sub-Box reads Xbox, PlayStation and most pads directly).",
                 found.join(", ")
             ),
         )
@@ -665,12 +669,35 @@ fn check_memory(facts: &Facts, cache_dir: &Path) -> Check {
     Check::new("memory", title, status, notes.join(" "))
 }
 
+/// x86-64-v3 (AVX2) requirement of the shipped runtime builds. Distinguishes
+/// a CPU that cannot run the runtime from a runtime defect.
+fn check_cpu_isa() -> Check {
+    let title = "CPU AVX2 (x86-64-v3)";
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            Check::new("cpu-avx2", title, Status::Ok, "AVX2 is supported. The x86-64-v3 runtime builds can run on this CPU.")
+        } else {
+            Check::new(
+                "cpu-avx2",
+                title,
+                Status::Bad,
+                "AVX2 is missing. x86-64-v3 Subzki runtime builds cannot start on this CPU; use a non-AVX2 build.",
+            )
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        Check::new("cpu-avx2", title, Status::Info, "AVX2 check applies to x86-64 Windows only.")
+    }
+}
+
 /// Every check, for the launcher's config and the settings it read.
 pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) -> Vec<Check> {
     let facts = facts();
     let procs = processes();
     let exe = &config.paths.larp_exe;
-    let mut checks = vec![check_gpu(&facts)];
+    let mut checks = vec![check_cpu_isa(), check_gpu(&facts)];
     checks.extend(check_driver(&facts));
     checks.extend(check_preset(&facts, console, texture));
     checks.push(check_pagefile(&facts));
@@ -716,7 +743,7 @@ pub fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
             if !status.success() {
                 bail!("Windows refused the GPU preference.");
             }
-            Ok("tequila.exe now runs on the High performance GPU.".into())
+            Ok("The Subzki runtime executable now runs on the High performance GPU.".into())
         }
         "shaders" => {
             let dir = resolve_shader_replace_dir(config, root)
@@ -859,7 +886,7 @@ pub fn import_saves(source: &Path, data_dir: &Path) -> Result<String> {
         let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let backup = title.join(format!("saves-backup-{stamp}"));
         fs::rename(&to, &backup).with_context(|| format!("Backing up {}", to.display()))?;
-        note = format!(" Your previous TEQUILA saves were kept in {}.", backup.display());
+        note = format!(" Your previous Sub-Box saves were kept in {}.", backup.display());
     }
     let copied = copy_tree(&from, &to).context("Copying the saves")?;
     Ok(format!("Imported {copied} save files.{note}"))

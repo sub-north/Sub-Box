@@ -3,8 +3,7 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open } from '@tauri-apps/plugin-dialog'
-import tequilaLogoUrl from './assets/tequila-logo.png'
-import heroBannerUrl from './assets/hero-banner.jpg'
+import subBoxMarkUrl from './assets/sub-box-mark.svg'
 import {
   advancedEngineFields,
   advancedGroup,
@@ -600,10 +599,10 @@ function scheduleColorSave(): void {
 // available while the title submits no work to it.
 const runtime = { workers: 0, async: 'waiting', direct: false, ahead: false, cpuDetile: false }
 function observeRuntime(text: string): void {
-  const workers = text.match(/Tequila runtime workers=([5-8])\b/)
+  const workers = text.match(/(?:Tequila|Subzki) runtime workers=([5-8])\b/)
   if (workers) runtime.workers = Number(workers[1])
-  if (text.includes('Tequila runtime async_work=disabled')) runtime.async = 'off'
-  if (text.includes('Tequila runtime async_work=observed')) runtime.async = 'active'
+  if (text.includes('Tequila runtime async_work=disabled') || text.includes('Subzki runtime async_work=disabled')) runtime.async = 'off'
+  if (text.includes('Tequila runtime async_work=observed') || text.includes('Subzki runtime async_work=observed')) runtime.async = 'active'
   if (text.includes('title queue calls run in order on larp-submit-ahead')) runtime.ahead = true
   if (/LARP_REBAR_FAST_PATH:.*cpu_detile=true/.test(text)) runtime.cpuDetile = true
   if (/LARP_(HEAP|OBJECT)_DIRECT=1.*?\b(?!0+(?:\.0+)? %)[0-9.]+ % in place/.test(text)) runtime.direct = true
@@ -685,7 +684,7 @@ function getPageTitleHtml(): string {
   if (tab !== 'Play') return esc(tab)
   if (process?.active && process.kind === 'play') return 'Playing <b>GTA VI</b>'
   if (process?.active && process.kind === 'shaders') return 'Preparing <b>shaders</b>'
-  if (!ready) return 'Set up <b>TEQUILA</b>'
+  if (!ready) return 'Set up <b>Sub-Box</b>'
   return 'Ready to <b>play</b>'
 }
 
@@ -693,8 +692,8 @@ function getTopbarSubtitle(): string {
   switch (tab) {
     case 'Play':
       return ready
-        ? `TEQUILA v${boot?.appVersion ?? ''} · Quick settings save automatically and apply when the game starts.`
-        : 'Two steps: point TEQUILA at the game and at tequila.exe. Everything else is set up for you.'
+        ? `Sub-Box v${boot?.appVersion ?? ''} · Quick settings save automatically and apply when the game starts.`
+        : 'Two steps: point Sub-Box at the game and at the Subzki runtime. Everything else is set up for you.'
     case 'Setup':
       return 'Checks your PC for the usual causes of crashes and low FPS, and fixes them in one click.'
     case 'Settings':
@@ -1095,9 +1094,9 @@ function renderFirstRunSetup(): string {
         <li class="setup-step ${step2Done ? 'done' : step1Done ? 'now' : ''}">
           <span class="step-num">${step2Done ? icons.check : '2'}</span>
           <div class="step-copy">
-            <strong>Locate tequila.exe</strong>
+            <strong>Locate the Subzki runtime</strong>
             <small class="${pathStates.larpExe.state === 'error' ? 'bad' : ''}">${esc(
-              step2Done ? config.paths.larpExe : pathStates.larpExe.state === 'error' ? pathStates.larpExe.detail : 'Found automatically when placed beside the launcher',
+              step2Done ? config.paths.larpExe : pathStates.larpExe.state === 'error' ? pathStates.larpExe.detail : 'subzki.exe (or your preferred runtime build) — found automatically when placed beside the launcher',
             )}</small>
           </div>
           <button type="button" class="btn ${step2Done ? 'sm' : step1Done ? 'primary sm' : 'sm'}" data-pick="larpExe">
@@ -1253,11 +1252,10 @@ function renderQuickGraphicsInner(): string {
       )}
       <div class="quick-item quick-item-engine">
         <div class="quick-copy">
-          <span class="quick-label">Tequila Engine Optimizations</span>
-          <small class="quick-hint">Hybrid P/E-core scheduling · Zero-freeze RR · RAM PSO cache · Fat LTO AVX2</small>
+          <span class="quick-label">Subzki runtime options</span>
+          <small class="quick-hint">Engine, shader and diagnostic launch options are saved to the selected build's config.</small>
         </div>
         <div class="quick-pair">
-          <span class="teq-engine-badge"><span class="dot ok"></span>Active</span>
           <button type="button" class="btn sm" data-jump-settings="advanced">Configure</button>
         </div>
       </div>
@@ -1900,7 +1898,7 @@ function renderAppearanceSection(): string {
             <div class="setting-label-row">
               <span class="setting-label">Color Theme</span>
             </div>
-            <p class="setting-desc">Applies to the TEQUILA launcher and all in-game overlays (F9 performance HUD, F10 menu, pipeline progress). Default: Vice Album.</p>
+            <p class="setting-desc">Applies to the Sub-Box launcher and all in-game overlays (F9 performance HUD, F10 menu, pipeline progress). Default: Sub-Box.</p>
           </div>
           <div class="setting-control-cell">
             <div class="theme-presets-inline">${chips}</div>
@@ -2254,7 +2252,7 @@ function drawSettingsTabContent(): void {
               <div class="setting-label-row">
                 <span class="setting-label">NVIDIA Driver Shader Profile</span>
               </div>
-              <p class="setting-desc">Applies NVIDIA driver profile tweaks via <code>tequila nvprofile</code> (may ask for admin rights).</p>
+              <p class="setting-desc">Applies NVIDIA driver profile tweaks via the runtime's <code>nvprofile</code> command (may ask for admin rights).</p>
             </div>
             <div class="setting-control-cell">
               <button type="button" class="btn sm" data-process="profile">${icons.spark}<span>Apply NV Profile</span></button>
@@ -2265,7 +2263,7 @@ function drawSettingsTabContent(): void {
               <div class="setting-label-row">
                 <span class="setting-label">Migrate from VODKA</span>
               </div>
-              <p class="setting-desc">Copy saves, <code>settings.ini</code>, <code>bindings.ini</code>, and game paths/options from an existing VODKA profile (copy-only, automatic backup, keeps <code>tequila.exe</code> &amp; Vice Album theme).</p>
+              <p class="setting-desc">Copy saves, <code>settings.ini</code>, <code>bindings.ini</code>, and game paths/options from an existing VODKA profile (copy-only, automatic backup, keeps the selected runtime &amp; Sub-Box theme).</p>
             </div>
             <div class="setting-control-cell">
               <button type="button" class="btn sm primary" data-action="open-vodka-migrate">${icons.download}<span>Import from VODKA</span></button>
@@ -2509,7 +2507,7 @@ function renderRuntimes(): string {
             </article>`
         })
         .join('')
-    : `<div class="empty-state">${runtimeLoading ? 'Verifying local runtime SHA-256 digests…' : 'Configure tequila.exe first to inspect runtimes.'}</div>`
+    : `<div class="empty-state">${runtimeLoading ? 'Verifying local runtime SHA-256 digests…' : 'Configure the Subzki runtime executable first to inspect runtimes.'}</div>`
 
   return `
     <div class="runtimes-stack">
@@ -2523,7 +2521,7 @@ function renderRuntimes(): string {
             </span>
           </div>
           <div class="runtimes-dir">
-            <span class="runtimes-dir-text" title="${esc(root || 'Not configured')}">${esc(root || 'Configure tequila.exe to set runtime directory')}</span>
+            <span class="runtimes-dir-text" title="${esc(root || 'Not configured')}">${esc(root || 'Configure the Subzki runtime executable to set the runtime directory')}</span>
             ${root ? `<button type="button" class="btn sm icon-only ghost" data-action="copy-runtime-dir" title="Copy runtime folder path" aria-label="Copy runtime folder path">${icons.copy}</button>` : ''}
           </div>
         </div>
@@ -2809,7 +2807,7 @@ function drawPaletteDrawer(): void {
 
   if (resetBtn) {
     resetBtn.textContent = custom ? 'Reset Overrides' : 'Reset Default'
-    resetBtn.disabled = !custom && activePreset === 'sunset'
+    resetBtn.disabled = !custom && activePreset === 'subbox'
   }
 }
 
@@ -2853,7 +2851,7 @@ function applyTokenColorChange(tokenKey: string, hexValue: string, fromCoreAccen
   const resetBtn = el<HTMLButtonElement>('palette-reset-btn')
   if (resetBtn) {
     resetBtn.textContent = custom ? 'Reset Overrides' : 'Reset Default'
-    resetBtn.disabled = !custom && activePreset === 'sunset'
+    resetBtn.disabled = !custom && activePreset === 'subbox'
   }
 
   scheduleColorSave()
@@ -2949,7 +2947,7 @@ function renderMods(): string {
         'Only install mods from sources you trust. Changes apply the next time the game starts.',
       )}
       ${list?.envOff ? renderModsCallout('LARP_NO_MODS=1 is set.', 'No mod loads until you remove that environment variable and restart the launcher.') : ''}
-      ${list?.gameFolder ? renderModsCallout('Read only.', 'tequila.exe is inside the game folder, where Tequila never writes. Move tequila.exe out of it to manage mods here.') : ''}
+      ${list?.gameFolder ? renderModsCallout('Read only.', 'The runtime executable is inside the game folder, where Sub-Box never writes. Move it out of the game folder to manage mods here.') : ''}
       ${modReplace ? renderModsCallout(
         `${esc(baseName(modReplace))} is already installed.`,
         'Replace it? The old copy is moved to mods\\removed.',
@@ -3713,7 +3711,7 @@ function renderSaves(): string {
         <div class="runtimes-summary-top">
           <span class="card-title">Coming from LarpCity?</span>
         </div>
-        <div class="runtimes-dir"><span class="runtimes-dir-text">Bring your story saves over. Your current TEQUILA saves are backed up first, never deleted.</span></div>
+        <div class="runtimes-dir"><span class="runtimes-dir-text">Bring your story saves over. Your current Sub-Box saves are backed up first, never deleted.</span></div>
       </div>
       <div class="runtimes-top-actions">
         <button type="button" class="btn sm" data-action="saves-browse">${icons.folder}<span>Pick folder</span></button>
@@ -3757,13 +3755,13 @@ function renderVodkaMigration(): string {
   const launchMeta = !p
     ? 'Scanning…'
     : configAvail
-      ? `${p.detectedOptionsSummary || 'launcher-config.json detected'} · keeps tequila.exe & Vice Album theme`
+      ? `${p.detectedOptionsSummary || 'launcher-config.json detected'} · keeps the selected runtime & Sub-Box theme`
       : 'No launcher-config.json detected'
 
   const statusPill = !p
     ? `<span class="readiness-pill"><span class="dot hollow"></span><span>Scanning…</span></span>`
     : p.sameAsCurrent
-      ? `<span class="readiness-pill"><span class="dot warn"></span><span>Same as TEQUILA profile</span></span>`
+      ? `<span class="readiness-pill"><span class="dot warn"></span><span>Same as Sub-Box profile</span></span>`
       : p.found
         ? `<span class="readiness-pill"><span class="dot ok"></span><span>${p.autoDetected ? 'VODKA detected' : 'Folder ready'}</span></span>`
         : `<span class="readiness-pill"><span class="dot hollow"></span><span>Not found automatically</span></span>`
@@ -3775,7 +3773,7 @@ function renderVodkaMigration(): string {
   const bodyHtml = !p
     ? `<div class="empty-state">Looking for an existing VODKA profile…</div>`
     : p.sameAsCurrent
-      ? `<div class="empty-state">The selected folder is already TEQUILA's own profile folder. Pick your VODKA folder instead (typically <code>%APPDATA%\\app.skuza.vodka</code>).</div>`
+      ? `<div class="empty-state">The selected folder is already Sub-Box's own profile folder. Pick your VODKA folder instead (typically <code>%APPDATA%\\app.skuza.vodka</code>).</div>`
       : !p.found
         ? `<div class="empty-state">No VODKA profile found at <code>${esc(p.sourceDir || '%APPDATA%\\app.skuza.vodka')}</code>. Use <strong>Pick VODKA folder</strong> to select it manually.</div>`
         : `
@@ -3826,7 +3824,7 @@ function renderVodkaMigration(): string {
       ? `<div class="vodka-report-banner is-ok">
           <strong>Imported ${vodkaReport.filesCopied} file${vodkaReport.filesCopied === 1 ? '' : 's'} from VODKA</strong>
           <span>${esc(vodkaReport.importedSections.join(' · '))}</span>
-          <small>TEQUILA backup saved to: <code>${esc(vodkaReport.backupPath)}</code></small>
+          <small>Sub-Box backup saved to: <code>${esc(vodkaReport.backupPath)}</code></small>
         </div>`
       : ''
 
@@ -3847,6 +3845,35 @@ function renderVodkaMigration(): string {
     <section class="card vodka-migrate-card" aria-label="Migrate from VODKA">
       ${bodyHtml}
       ${feedbackHtml}
+    </section>`
+}
+
+function renderAboutCard(): string {
+  const version = esc(boot?.appVersion ?? '0.1.0')
+  return `
+    <section class="runtimes-header-bar" id="about-section">
+      <div class="runtimes-summary">
+        <div class="runtimes-summary-top">
+          <span class="card-title">About Sub-Box</span>
+          <span class="runtime-tag">GPL-3.0-or-later</span>
+        </div>
+        <div class="runtimes-dir"><span class="runtimes-dir-text">Sub-Box launcher v${version} · part of the Sub-Box / Subzki project. Not affiliated with Rockstar Games or Take-Two Interactive.</span></div>
+      </div>
+      <div class="runtimes-top-actions">
+        <button type="button" class="btn sm" data-action="open-link" data-link="upstream-tequila" title="Upstream Tequila launcher source (GPL-3.0)">${icons.info}<span>Tequila source</span></button>
+        <button type="button" class="btn sm" data-action="open-link" data-link="upstream-vodka" title="Upstream VODKA project">${icons.info}<span>VODKA upstream</span></button>
+      </div>
+    </section>
+    <section class="card" aria-label="Licence and attribution">
+      <article class="runtime-row">
+        <div class="runtime-info">
+          <div class="runtime-title-line">
+            <span class="dot ok"></span>
+            <h2 class="runtime-title">Licence &amp; attribution</h2>
+          </div>
+          <p class="runtime-detail">Sub-Box is free software under the GNU General Public License v3.0 or later. It is derived from the Tequila launcher (recompdev/tequila, GPL-3.0), built on VODKA / larp community work. Upstream copyright and licence notices are kept in LICENSE and UPSTREAM-README.md. No game files are included.</p>
+        </div>
+      </article>
     </section>`
 }
 
@@ -3880,6 +3907,7 @@ function renderSetup(): string {
       <section class="card" aria-label="PC checks">${list}</section>
       ${renderVodkaMigration()}
       ${renderSaves()}
+      ${renderAboutCard()}
     </div>`
 }
 
@@ -3970,7 +3998,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'palette-reset': {
       const activePreset = detectActivePreset(config.theme)
       const custom = hasCustomTokenOverrides(config.theme)
-      config.theme = custom ? buildThemeForPreset(activePreset) : buildThemeForPreset('sunset')
+      config.theme = custom ? buildThemeForPreset(activePreset) : buildThemeForPreset('subbox')
       applyThemeToDocument(config.theme)
       drawPaletteDrawer()
       updatePaletteTrigger()
@@ -4198,10 +4226,10 @@ function drawUpdateUi(): void {
       railBtn.innerHTML = `<span class="rail-update-ver">v${esc(version)}</span><span class="rail-update-label">…</span>`
     } else if (updateInfo?.updateAvailable) {
       railBtn.innerHTML = `<span class="dot live"></span><span class="rail-update-label">Update v${esc(updateInfo.latestVersion)}</span>`
-      railBtn.title = `TEQUILA v${updateInfo.latestVersion} is available — click to install`
+      railBtn.title = `Sub-Box v${updateInfo.latestVersion} is available — click to install`
     } else {
       railBtn.innerHTML = `<span class="rail-update-ver">v${esc(version)}</span>`
-      railBtn.title = `TEQUILA v${version} — click to check for updates`
+      railBtn.title = `Sub-Box v${version} — click to check for updates`
     }
   }
 
@@ -4241,7 +4269,7 @@ function drawUpdateUi(): void {
     banner.innerHTML = `
       <div class="update-banner-head">
         <div class="update-banner-copy">
-          <strong>TEQUILA v${esc(updateInfo.latestVersion)} is available</strong>
+          <strong>Sub-Box v${esc(updateInfo.latestVersion)} is available</strong>
           <small>Installed v${esc(updateInfo.currentVersion)}${esc(sizeText)} · Verified with SHA-256 from ${esc(updateInfo.source ?? 'GitHub')}</small>
         </div>
         <div class="update-banner-actions">
@@ -4269,7 +4297,11 @@ async function checkForUpdates(manual: boolean): Promise<void> {
     if (info.updateAvailable) {
       updateDismissed = false
     } else if (manual) {
-      setNotice(`TEQUILA v${info.currentVersion} is up to date.`)
+      setNotice(
+        info.source === 'Local'
+          ? 'No Sub-Box update channel is configured for this build.'
+          : `Sub-Box v${info.currentVersion} is up to date.`,
+      )
     }
   } catch (error) {
     if (manual) setNotice(error, true)
@@ -4282,7 +4314,7 @@ async function checkForUpdates(manual: boolean): Promise<void> {
 async function installUpdate(): Promise<void> {
   if (updateInstalling) return
   if (isBusyProcess()) {
-    setNotice('Stop TEQUILA before installing an update.', true)
+    setNotice('Stop Sub-Box before installing an update.', true)
     return
   }
   if (runtimeBusy) {
@@ -4700,7 +4732,7 @@ function wireEvents(): void {
  * space. Design size 1040x700 = 100 %. A fixed scale can be picked in Appearance.
  * ============================================================================ */
 
-const UI_SCALE_KEY = 'tequila.uiScale'
+const UI_SCALE_KEY = 'subbox.uiScale'
 const UI_SCALE_CHOICES: [string, string][] = [
   ['auto', 'Auto'],
   ['0.9', '90%'],
@@ -4780,11 +4812,11 @@ function mountShell(): void {
     <div class="app-frame teq-shell" id="app-frame" data-tab="${tab}">
       <header class="top-nav" data-tauri-drag-region>
         <div class="top-nav-brand" data-tauri-drag-region>
-          <button type="button" class="brand-home" data-tab="Play" title="Tequila — Home">
-            <img class="brand-logo-img" src="${tequilaLogoUrl}" alt="Tequila" draggable="false" />
-            <span class="brand-logo-fallback">Tequila</span>
+          <button type="button" class="brand-home" data-tab="Play" title="Sub-Box — Home">
+            <img class="brand-logo-img" src="${subBoxMarkUrl}" alt="" draggable="false" />
+            <span class="brand-logo-fallback">Sub-Box</span>
           </button>
-          <span class="brand-pill" data-tauri-drag-region>VODKA FORK</span>
+          <span class="brand-pill" data-tauri-drag-region>SUBZKI RUNTIME</span>
         </div>
 
         <nav class="top-tabs" role="tablist" aria-orientation="horizontal" aria-label="Primary views">
@@ -4804,11 +4836,8 @@ function mountShell(): void {
         </nav>
 
         <div class="top-nav-right">
-          <button type="button" class="top-bmc-btn" data-action="open-link" data-link="bmc" title="Buy Me a Coffee — buymeacoffee.com/recompdev">
-            ${icons.kofi}<span>Buy me a coffee</span>
-          </button>
-          <button type="button" class="top-ver-btn" id="rail-update-btn" data-action="check-update" title="Check for TEQUILA updates">
-            <span class="rail-update-ver">v0.3.0-pre</span>
+          <button type="button" class="top-ver-btn" id="rail-update-btn" data-action="check-update" title="Check for Sub-Box updates">
+            <span class="rail-update-ver">v${boot?.appVersion ?? '0.1.0'}</span>
           </button>
           <div class="win-controls" aria-label="Window controls">
             <button type="button" class="win-btn" data-action="win-min" title="Minimize" aria-label="Minimize window">${icons.winMin}</button>
@@ -4821,15 +4850,15 @@ function mountShell(): void {
       <div class="workspace">
         <main class="canvas" id="canvas">
           <div class="canvas-inner">
-            <section class="teq-hero" id="teq-hero" aria-label="Tequila Command Center">
-              <div class="teq-hero-bg" style="background-image:url('${heroBannerUrl}')" aria-hidden="true"></div>
+            <section class="teq-hero" id="teq-hero" aria-label="Sub-Box dashboard">
+              <div class="teq-hero-bg" aria-hidden="true"></div>
               <div class="teq-hero-scrim" aria-hidden="true"></div>
               <div class="teq-hero-content">
                 <div class="teq-hero-left">
                   <div class="teq-hero-brand">
-                    <img class="teq-hero-logo" src="${tequilaLogoUrl}" alt="Tequila" draggable="false" />
-                    <span class="teq-hero-fallback">Tequila</span>
-                    <span class="teq-hero-chip">FAT LTO · AVX2 · FRAMETIME EDITION</span>
+                    <img class="teq-hero-logo" src="${subBoxMarkUrl}" alt="" draggable="false" />
+                    <span class="teq-hero-fallback">Sub-Box</span>
+                    <span class="teq-hero-chip">SUBZKI RUNTIME · NATIVE D3D12</span>
                   </div>
                   <div class="teq-hero-copy">
                     <h1 class="page-title" id="topbar-title">Play</h1>
@@ -4855,7 +4884,7 @@ function mountShell(): void {
               </div>
             </section>
 
-            <div class="update-banner" id="update-banner" role="region" aria-label="TEQUILA update" hidden></div>
+            <div class="update-banner" id="update-banner" role="region" aria-label="Sub-Box update" hidden></div>
             <div class="notice" id="notice" role="status" hidden></div>
             <div id="pane" role="tabpanel"></div>
           </div>
@@ -4961,8 +4990,8 @@ async function main(): Promise<void> {
   // First start: open PC Setup once so new users see the recommended fixes.
   let setupSeen = true
   try {
-    setupSeen = localStorage.getItem('tequila.setupSeen') === '1'
-    localStorage.setItem('tequila.setupSeen', '1')
+    setupSeen = localStorage.getItem('subbox.setupSeen') === '1'
+    localStorage.setItem('subbox.setupSeen', '1')
   } catch {
     // No storage: skip the first-run jump.
   }

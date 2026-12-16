@@ -1,9 +1,9 @@
-//! Tequila's mods folder: what is in it, and the few file moves that manage it.
-//! The engine, the launcher and `tequila-mods` all go through this crate, so
+//! Mods folder manager vendored from Tequila pre-0.3.0: what is in the mods
+//! folder, and the few file moves that manage it. The runtime and the launcher go through this crate, so
 //! they agree on what is enabled and in what order. It loads nothing: that is
 //! the engine's `mods.rs`.
 //!
-//! Inside `mods\` beside `tequila.exe`:
+//! Inside `mods\` beside the runtime executable:
 //!
 //! - `*.dll`, `*.asi`: enabled mods.
 //! - `disabled\`: disabled mods, never loaded.
@@ -57,7 +57,7 @@ fn check_writable(dir: &Path) -> io::Result<()> {
                 ErrorKind::PermissionDenied,
                 format!(
                     "{} is inside the game folder ({}), links and junctions followed, \
-                     where Tequila never writes; keep tequila.exe and its mods in a \
+                     where Sub-Box never writes; keep the runtime executable and its mods in a \
                      folder of their own",
                     folder.display(),
                     game.display()
@@ -98,7 +98,7 @@ fn check_not_link(path: &Path) -> io::Result<()> {
         Ok(meta) if meta.file_type().is_symlink() => Err(fail(
             ErrorKind::PermissionDenied,
             format!(
-                "{} is a link or junction; Tequila does not write through links",
+                "{} is a link or junction; Sub-Box does not write through links",
                 path.display()
             ),
         )),

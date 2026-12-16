@@ -19,10 +19,10 @@ export const pathFields: PathFieldMeta[] = [
   },
   {
     key: 'larpExe',
-    label: 'TEQUILA Core (tequila.exe)',
-    shortLabel: 'tequila.exe',
+    label: 'Subzki Runtime Executable',
+    shortLabel: 'subzki.exe',
     ext: 'exe',
-    help: 'Path to tequila.exe',
+    help: 'Path to subzki.exe (or the runtime build you want to launch)',
   },
   {
     key: 'dataDir',
@@ -50,7 +50,7 @@ export const pathFields: PathFieldMeta[] = [
     shortLabel: 'Shaders',
     optional: true,
     advanced: true,
-    help: 'Leave blank to use bundled shader-replace/',
+    help: 'Leave blank to use shader-replace/ next to the runtime executable',
   },
 ]
 
@@ -489,7 +489,7 @@ export const friendlyDescriptions: Record<string, string> = {
   aim_vignette: 'Experimental (build 1.0.2.1). Off removes extra dark vignette when aiming or driving fast.',
   dark_edges: 'Experimental (partial). Off removes dark top/bottom/side screen gradients; re-enable if blocky artifacts appear.',
   heat_haze: 'Experimental. Off skips heat shimmer distortion in early composite & scattering while keeping sky/atmosphere intact.',
-  draw_scale: 'How far objects and grass are drawn. Tequila default is 150%; 100% is the game\'s own. Below 100% cuts CPU draw calls in the city; changes apply live.',
+  draw_scale: 'How far objects and grass are drawn. Runtime default is 150%; 100% is the game\'s own. Below 100% cuts CPU draw calls in the city; changes apply live.',
   crowd_density: 'How many pedestrians spawn. Lower cuts CPU AI and draw load; changes apply live.',
   traffic_density: 'How many road and parked vehicles spawn. Lower cuts CPU simulation and draw load; changes apply live.',
   gamma: 'Display brightness curve. Auto matches the console default (2.40).',

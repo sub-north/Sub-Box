@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "TEQUILA",
-  "version": "0.3.0-pre",
-  "identifier": "app.tequila.launcher",
+  "productName": "Sub-Box",
+  "version": "0.1.0",
+  "identifier": "dev.subbox.launcher",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://127.0.0.1:1420",
@@ -13,13 +13,13 @@
     "windows": [{
       "label": "main",
       "create": false,
-      "title": "TEQUILA",
+      "title": "Sub-Box",
       "decorations": false,
       "width": 1120,
       "height": 740,
       "minWidth": 860,
       "minHeight": 580,
-      "backgroundColor": "#07142b"
+      "backgroundColor": "#07060c"
     }],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"

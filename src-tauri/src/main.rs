@@ -232,7 +232,7 @@ async fn install_update(
                 .map_err(|_| anyhow::anyhow!("Another installation or update is already in progress"))?;
             ensure!(
                 !state.runner.busy(),
-                "Stop TEQUILA before installing an update"
+                "Stop Sub-Box before installing an update"
             );
             updater::install_and_restart(&app, &state.base, &larp_exe)
         })())
@@ -243,11 +243,9 @@ async fn install_update(
 
 /// Community links the launcher may open. Only these fixed URLs are accepted.
 const COMMUNITY_LINKS: &[(&str, &str)] = &[
-    ("upstream-github", "https://github.com/skuza-oss/vodka"),
-    ("bmc", "https://buymeacoffee.com/recompdev"),
-    ("kofi", "https://buymeacoffee.com/recompdev"),
-    ("fluxer", "https://fluxer.gg/KWtkSeP9"),
-    ("larpcity-releases", "https://github.com/larpcity/larp/releases"),
+    // Legal attribution links (GPL-3.0 upstream projects) and vendor driver page.
+    ("upstream-vodka", "https://github.com/skuza-oss/vodka"),
+    ("upstream-tequila", "https://github.com/recompdev/tequila"),
     ("nvidia-driver", "https://www.nvidia.com/en-us/geforce/drivers/"),
 ];
 
@@ -348,9 +346,9 @@ fn open_logs(state: State<'_, Launcher>) -> Reply<()> {
 }
 
 /// The build's identity (`build.rs`), kept in the executable as
-/// `TEQUILA-BUILD-ID:<id>;`.
+/// `SUB-BOX-BUILD-ID:<id>;`.
 #[used]
-static BUILD_ID: &str = concat!("TEQUILA-BUILD-ID:", env!("TEQUILA_BUILD_ID"), ";");
+static BUILD_ID: &str = concat!("SUB-BOX-BUILD-ID:", env!("SUB_BOX_BUILD_ID"), ";");
 
 fn main() {
     std::hint::black_box(BUILD_ID);
@@ -367,7 +365,7 @@ fn main() {
             let base = if let Some(dir) = portable {
                 dir
             } else if user_data.is_dir() {
-                user_data.join("tequila-launcher")
+                user_data.join("sub-box")
             } else {
                 app.path().app_config_dir()?
             };
@@ -424,5 +422,5 @@ fn main() {
             mods::open_mods_folder,
         ])
         .run(tauri::generate_context!())
-        .expect("LARP Launcher failed to start");
+        .expect("Sub-Box launcher failed to start");
 }

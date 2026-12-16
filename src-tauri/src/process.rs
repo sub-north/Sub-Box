@@ -146,7 +146,7 @@ pub fn runtime_dir(exe: &Path) -> Result<PathBuf> {
     config::validate_path("larpExe", exe)?;
     Ok(exe
         .parent()
-        .context("The LARP executable needs a parent directory")?
+        .context("The Subzki runtime executable needs a parent directory")?
         .to_owned())
 }
 
@@ -221,24 +221,47 @@ fn mfg_menu_marked_seen(text: &str) -> Option<String> {
 
 fn overlay_theme_env(theme: &config::Theme) -> String {
     let mut parts = Vec::with_capacity(16 + theme.colors.len());
-    if theme.preset == "sunset" {
+    if theme.preset == "subbox" || theme.preset == "sunset" {
+        // The runtime overlay knows the base "ember" palette; send the full
+        // token set on top of it so Sub-Box's black/deep-purple palette (and
+        // legacy Vice Album profiles) render the same in-game.
         parts.push("ember".to_owned());
-        for (key, value) in [
-            ("bg", "#07142b"),
-            ("bg-elevated", "#0b1d3d"),
-            ("surface", "#112954"),
-            ("surface-hover", "#17376e"),
-            ("border", "#1e3e78"),
-            ("border-strong", "#3968b8"),
-            ("fg", "#f3f7ff"),
-            ("fg-muted", "#a9c2e8"),
-            ("fg-subtle", "#6d8cc0"),
-            ("accent", "#ff74be"),
-            ("accent-fg", "#07142b"),
-            ("ok", "#5eead4"),
-            ("warn", "#fbbf24"),
-            ("danger", "#fb7185"),
-        ] {
+        let base: [(&str, &str); 14] = if theme.preset == "subbox" {
+            [
+                ("bg", "#07060c"),
+                ("bg-elevated", "#0e0b18"),
+                ("surface", "#171226"),
+                ("surface-hover", "#211a36"),
+                ("border", "#2c2344"),
+                ("border-strong", "#6d4bd8"),
+                ("fg", "#f4f1fb"),
+                ("fg-muted", "#b9aed4"),
+                ("fg-subtle", "#7f739c"),
+                ("accent", "#8b5cf6"),
+                ("accent-fg", "#0b0714"),
+                ("ok", "#34d399"),
+                ("warn", "#fbbf24"),
+                ("danger", "#fb7185"),
+            ]
+        } else {
+            [
+                ("bg", "#07142b"),
+                ("bg-elevated", "#0b1d3d"),
+                ("surface", "#112954"),
+                ("surface-hover", "#17376e"),
+                ("border", "#1e3e78"),
+                ("border-strong", "#3968b8"),
+                ("fg", "#f3f7ff"),
+                ("fg-muted", "#a9c2e8"),
+                ("fg-subtle", "#6d8cc0"),
+                ("accent", "#ff74be"),
+                ("accent-fg", "#07142b"),
+                ("ok", "#5eead4"),
+                ("warn", "#fbbf24"),
+                ("danger", "#fb7185"),
+            ]
+        };
+        for (key, value) in base {
             if !theme.colors.contains_key(key) {
                 parts.push(format!("{key}={value}"));
             }
@@ -309,7 +332,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     let paths = &config.paths;
     ensure!(
         !config::is_launcher_exe(&paths.larp_exe),
-        "TEQUILA Executable is set to tequila-launcher.exe (the launcher itself). Select tequila.exe in Settings -> Game & Paths."
+        "Runtime Executable is set to the Sub-Box launcher itself. Select the Subzki runtime executable (subzki.exe) in Settings -> Game & Paths or the Builds tab."
     );
     let mut child = command(&paths.larp_exe);
     child.current_dir(root);
@@ -354,7 +377,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     };
     let Some(dir) = shader_replace else {
         anyhow::bail!(
-            "Missing 'shader-replace' folder next to tequila.exe ({}). Extract the full tequila-win64.zip archive (including the shader-replace folder) into one folder, not just the .exe files.",
+            "Missing 'shader-replace' folder next to the Subzki runtime ({}). Extract the full Subzki runtime archive (including the shader-replace folder) into one folder, not just the .exe files.",
             root.join("shader-replace").display()
         );
     };
@@ -654,7 +677,7 @@ impl Runner {
             if let Some(child) = active.child.as_mut()
                 && child.try_wait()?.is_none()
             {
-                child.kill().context("Stopping tequila.exe")?;
+                child.kill().context("Stopping the Subzki runtime")?;
             }
         }
         Ok(())
@@ -791,7 +814,7 @@ impl Runner {
             output.status.done = None;
             output.status.total = None;
             output.message("Translating shaders in compatibility mode");
-            output.note("This LARP build uses translate --pipelines. Compatibility mode reports shader and pipeline results, and may leave the gameplay cache unchanged.");
+            output.note("This runtime build uses translate --pipelines. Compatibility mode reports shader and pipeline results, and may leave the gameplay cache unchanged.");
             let mut fallback = prepare_command(config, root, kind)?;
             fallback
                 .arg("translate")
@@ -807,7 +830,7 @@ impl Runner {
     fn execute(&self, mut command: Command, output: &mut Output) -> Result<RunReport> {
         let mut active = self.active.lock().unwrap();
         ensure!(!active.cancelled, "Operation canceled");
-        let mut child = command.spawn().context("Starting tequila.exe")?;
+        let mut child = command.spawn().context("Starting the Subzki runtime")?;
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
         active.child = Some(child);
@@ -969,7 +992,7 @@ fn diagnose_panic(kind: Kind, code: Option<i32>, panic: &str) -> String {
         at.push('…');
     }
     format!(
-        "{} stopped on an internal TEQUILA error{code}: {at}. Check for updates or report it on GitHub with your logs (Console → Open Logs Folder).",
+        "{} stopped on an internal Sub-Box error{code}: {at}. Check the Console and Open Logs Folder, and include the log in a bug report.",
         kind.label()
     )
 }
@@ -1026,7 +1049,7 @@ fn diagnose_exit_code(kind: Kind, code: Option<i32>, crash_tail: &str) -> String
             }
         }
         0xC000_0409 => {
-            "TEQUILA stopped unexpectedly (0xC0000409). Check Console → Open Logs Folder for the final error before restarting.".into()
+            "Sub-Box stopped unexpectedly (0xC0000409). Check Console → Open Logs Folder for the final error before restarting.".into()
         }
         0x8000_0003 => {
             if lower.contains("+0x3e42541") {
@@ -1080,7 +1103,7 @@ fn diagnose_cpp_exception(kind: Kind, crash_tail: &str) -> String {
     let hint = if lower.contains("887a0005") || lower.contains("887a0006") || lower.contains("887a0007") {
         "A graphics device error appears in the crash log. Keep the full error and driver version from Console → Open Logs Folder."
     } else if lower.contains("d3d12 xdxr error") || lower.contains("887e0003") {
-        "D3D12 / Agility SDK initialization failed: open Runtimes -> verify Direct3D 12 Agility SDK, set tequila.exe to High Performance NVIDIA GPU in Windows Graphics Settings, and close overlays (RivaTuner/MSI Afterburner)."
+        "D3D12 / Agility SDK initialization failed: open Runtimes -> verify Direct3D 12 Agility SDK, set the Subzki runtime executable to High Performance NVIDIA GPU in Windows Graphics Settings, and close overlays (RivaTuner/MSI Afterburner)."
     } else if lower.contains("8007000e") || lower.contains("bad_alloc") || lower.contains("out of memory") {
         "Windows ran out of memory: set your pagefile to System Managed and close other heavy apps."
     } else if lower.contains("sl.") || lower.contains("mfgunlocker") || lower.contains("nvngx") {
@@ -1139,7 +1162,7 @@ mod tests {
             Some(101),
             "panicked at crates\\larp-shader\\src\\emit\\bitcode\\opt.rs:4211:27:",
         );
-        assert!(text.contains("internal TEQUILA error (0x00000065)"));
+        assert!(text.contains("internal Sub-Box error (0x00000065)"));
         assert!(text.contains("opt.rs:4211"));
         assert!(!text.contains("VRAM"));
     }
