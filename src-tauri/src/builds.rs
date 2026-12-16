@@ -605,24 +605,29 @@ pub fn list_builds(state: State<'_, Launcher>, config: Config) -> Reply<BuildSta
 }
 
 #[tauri::command]
-pub fn import_build(
+pub async fn import_build(
     state: State<'_, Launcher>,
     config: Config,
     source: PathBuf,
     name: Option<String>,
 ) -> Reply<BuildState> {
-    reply((|| {
-        let mut registry = load_registry(&state.base)?;
-        let is_zip = source
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
-        if is_zip {
-            import_zip(&state.base, &mut registry, &source, name)?;
-        } else {
-            import_folder(&state.base, &mut registry, &source, name)?;
-        }
-        Ok(build_state(&state.base, &registry, &config))
-    })())
+    let base = state.base.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        reply((|| {
+            let mut registry = load_registry(&base)?;
+            let is_zip = source
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
+            if is_zip {
+                import_zip(&base, &mut registry, &source, name)?;
+            } else {
+                import_folder(&base, &mut registry, &source, name)?;
+            }
+            Ok(build_state(&base, &registry, &config))
+        })())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
