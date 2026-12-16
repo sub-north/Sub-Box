@@ -1,5 +1,5 @@
 export type Values = Record<string, string>
-export type Tab = 'Play' | 'Setup' | 'Settings' | 'Runtimes' | 'Mods' | 'Console'
+export type Tab = 'Play' | 'Builds' | 'Setup' | 'Settings' | 'Runtimes' | 'Mods' | 'Console'
 
 /** A .dll or .asi in the mods folder, as `src-tauri/src/mods.rs` sends it. */
 export interface ModRow {
@@ -99,6 +99,56 @@ export interface Bootstrap {
   defaultLaunch: LaunchOptions
   definitions: Definition[]
   notice: string | null
+  lastSession: LastSession | null
+}
+
+export interface LastSession {
+  kind: ProcessKind
+  message: string
+  failed: boolean
+  finishedAt: number
+}
+
+/** A registered runtime build, as `src-tauri/src/builds.rs` sends it. */
+export interface BuildRecord {
+  id: string
+  name: string
+  exePath: string
+  rootDir: string
+  exeSha256: string
+  archiveSha256: string | null
+  source: string
+  managed: boolean
+  importedAt: number
+}
+
+export interface BuildView extends BuildRecord {
+  integrity: 'verified' | 'changed' | 'missing' | string
+  active: boolean
+  previous: boolean
+}
+
+export interface BuildHistoryEntry {
+  at: number
+  action: string
+  buildId: string | null
+  name: string
+  detail: string
+}
+
+export interface BuildState {
+  builds: BuildView[]
+  activeId: string | null
+  previousId: string | null
+  configuredExe: string
+  configuredRegistered: boolean
+  buildsDir: string
+  history: BuildHistoryEntry[]
+}
+
+export interface ActivateOutcome {
+  state: BuildState
+  config: Config
 }
 
 export interface UpdateInfo {

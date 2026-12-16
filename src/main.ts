@@ -47,10 +47,13 @@ import {
   THEME_TOKENS,
 } from './palette'
 import type {
+  ActivateOutcome,
   AutoCenterMode,
   Bindings,
   BindingsPayload,
   Bootstrap,
+  BuildState,
+  BuildView,
   Config,
   Definition,
   Hardware,
@@ -89,6 +92,7 @@ import './tequila-ui.css'
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'Play', label: 'Play', icon: icons.play },
+  { id: 'Builds', label: 'Builds', icon: icons.builds },
   { id: 'Setup', label: 'PC Setup', icon: icons.setup },
   { id: 'Settings', label: 'Settings', icon: icons.settings },
   { id: 'Runtimes', label: 'Runtimes', icon: icons.runtimes },
@@ -153,6 +157,10 @@ let modList: ModList | undefined
 let modsError: string | undefined
 let modsBusy = false
 let modsRequest = 0
+let buildState: BuildState | undefined
+let buildsError: string | undefined
+let buildsBusy = false
+let buildsRequest = 0
 /** A picked file that would replace an installed mod, waiting for confirmation. */
 let modReplace: string | undefined
 let settingsRequest = 0
@@ -694,6 +702,8 @@ function getTopbarSubtitle(): string {
       return ready
         ? `Sub-Box v${boot?.appVersion ?? ''} · Quick settings save automatically and apply when the game starts.`
         : 'Two steps: point Sub-Box at the game and at the Subzki runtime. Everything else is set up for you.'
+    case 'Builds':
+      return 'Register ZIP or folder builds, verify their SHA-256 and switch the active runtime without duplicating game assets.'
     case 'Setup':
       return 'Checks your PC for the usual causes of crashes and low FPS, and fixes them in one click.'
     case 'Settings':
@@ -1284,11 +1294,29 @@ function renderFactsBarInner(): string {
       ? `${verifiedCount}/${totalCount} runtimes verified`
       : `${totalCount - verifiedCount} runtime${totalCount - verifiedCount === 1 ? '' : 's'} missing`
 
+  const activeBuild = buildState?.builds.find(build => build.active)
+  const buildDot = activeBuild ? (activeBuild.integrity === 'verified' ? 'ok' : 'warn') : 'hollow'
+  const buildLabel = activeBuild
+    ? `${activeBuild.name} · ${activeBuild.integrity === 'verified' ? 'verified' : activeBuild.integrity}`
+    : config.paths.larpExe
+      ? 'Runtime not registered'
+      : 'No runtime selected'
+  const buildTitle = activeBuild ? activeBuild.exePath : config.paths.larpExe || 'Choose a runtime executable'
+  const last = boot?.lastSession ?? null
+  const lastLabel = last
+    ? `Last ${last.kind === 'play' ? 'session' : last.kind === 'shaders' ? 'shader prep' : 'NV profile'}: ${last.failed ? 'failed' : 'ok'} · ${new Date(last.finishedAt * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+    : 'No session recorded yet'
+
   return `
     <span class="fact-item" title="${esc(hardware?.gpu ?? '')}">
       <span class="dot ok"></span>
       <span>${esc(gpuLine)}</span>
     </span>
+    <button type="button" class="fact-item clickable" data-tab="Builds" title="${esc(buildTitle)}">
+      ${icons.builds}
+      <span class="dot ${buildDot}"></span>
+      <span>${esc(buildLabel)}</span>
+    </button>
     <button type="button" class="fact-item clickable" data-jump-settings="game" title="${esc(config.paths.gameDir)}">
       ${icons.folder}
       <span>${esc(gameName)}</span>
@@ -1296,6 +1324,10 @@ function renderFactsBarInner(): string {
     <button type="button" class="fact-item clickable" data-tab="Runtimes">
       <span class="dot ${!runtimesChecked ? 'hollow' : rtOk ? 'ok' : 'warn'}"></span>
       <span>${esc(rtLabel)}</span>
+    </button>
+    <button type="button" class="fact-item clickable" data-tab="Console" title="${esc(last?.message ?? 'Run Play or Prepare Shaders to record a session')}">
+      <span class="dot ${last ? (last.failed ? 'danger' : 'ok') : 'hollow'}"></span>
+      <span>${esc(lastLabel)}</span>
     </button>`
 }
 
@@ -3021,6 +3053,171 @@ async function pickMod(): Promise<void> {
 }
 
 /* ============================================================================
+ * Builds & Versions (local runtime build registry)
+ * ============================================================================ */
+
+function formatBuildTime(secs: number): string {
+  if (!secs) return '—'
+  return new Date(secs * 1000).toLocaleString([], {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function renderBuildIntegrity(build: BuildView): string {
+  if (build.integrity === 'verified') return '<span class="runtime-tag setup-tag-ok">SHA-256 verified</span>'
+  if (build.integrity === 'changed') return '<span class="runtime-tag setup-tag-bad">Executable changed</span>'
+  return '<span class="runtime-tag setup-tag-bad">Executable missing</span>'
+}
+
+function renderBuildRow(build: BuildView): string {
+  const busy = buildsBusy || isBusyProcess() || runtimeBusy
+  const dot = build.integrity === 'verified' ? 'ok' : 'warn'
+  const tags = [
+    build.active ? '<span class="runtime-tag setup-tag-ok">Active</span>' : '',
+    build.previous ? '<span class="runtime-tag">Previous · rollback</span>' : '',
+    `<span class="runtime-tag">${esc(build.source === 'zip' ? 'ZIP archive' : 'Folder')}</span>`,
+    build.managed ? '<span class="runtime-tag">Managed copy</span>' : '',
+    renderBuildIntegrity(build),
+  ]
+    .filter(Boolean)
+    .join('')
+  const archiveLine = build.archiveSha256
+    ? `Archive SHA-256 <code title="${esc(build.archiveSha256)}">${esc(build.archiveSha256.slice(0, 16))}…</code> · `
+    : ''
+  const canActivate = !build.active && build.integrity === 'verified' && !busy
+  const canForget = !build.active && !build.previous && !busy
+  return `
+    <article class="runtime-row">
+      <div class="runtime-info">
+        <div class="runtime-title-line">
+          <span class="dot ${dot}"></span>
+          <h2 class="runtime-title" title="${esc(build.exePath)}">${esc(build.name)}</h2>
+          ${tags}
+        </div>
+        <p class="runtime-detail">${esc(build.exePath)}</p>
+        <p class="runtime-files-note">Executable SHA-256 <code title="${esc(build.exeSha256)}">${esc(build.exeSha256.slice(0, 16))}…</code> · ${archiveLine}Imported ${esc(formatBuildTime(build.importedAt))}</p>
+      </div>
+      <div class="runtime-actions">
+        ${
+          build.active
+            ? ''
+            : `<button type="button" class="btn sm primary" data-action="builds-activate" data-build-id="${esc(build.id)}"${canActivate ? '' : ' disabled'}>${icons.check}<span>Activate</span></button>`
+        }
+        <button type="button" class="btn sm ghost" data-action="builds-forget" data-build-id="${esc(build.id)}"${canForget ? '' : ' disabled'} title="Remove the registration only; files are never deleted">Forget</button>
+      </div>
+    </article>`
+}
+
+function renderBuilds(): string {
+  const state = buildState
+  const busy = buildsBusy || isBusyProcess() || runtimeBusy
+  const active = state?.builds.find(build => build.active)
+  const previous = state?.builds.find(build => build.previous)
+  const rows = state
+    ? state.builds.length
+      ? state.builds.map(renderBuildRow).join('')
+      : '<div class="empty-state">No builds registered yet. Import a Subzki runtime ZIP or add a local build folder to get started.</div>'
+    : `<div class="empty-state">${buildsError ? esc(buildsError) : 'Reading the build registry…'}</div>`
+  const history = state?.history.length
+    ? state.history
+        .slice(-8)
+        .reverse()
+        .map(
+          entry => `<article class="runtime-row">
+            <div class="runtime-info">
+              <div class="runtime-title-line">
+                <span class="dot ${entry.action === 'rollback' ? 'warn' : 'ok'}"></span>
+                <h2 class="runtime-title">${esc(entry.name)}</h2>
+                <span class="runtime-tag">${esc(entry.action)}</span>
+              </div>
+              <p class="runtime-detail">${esc(entry.detail)}</p>
+            </div>
+            <span class="path-state-inline">${esc(formatBuildTime(entry.at))}</span>
+          </article>`,
+        )
+        .join('')
+    : '<div class="empty-state">No build changes recorded yet.</div>'
+
+  const summary = active
+    ? `${active.name}${active.integrity === 'verified' ? '' : ` · ${active.integrity}`}`
+    : state?.configuredExe
+      ? 'Runtime not registered'
+      : 'No runtime selected'
+
+  return `
+    <div class="runtimes-stack">
+      <section class="runtimes-header-bar">
+        <div class="runtimes-summary">
+          <div class="runtimes-summary-top">
+            <span class="card-title">Builds &amp; versions</span>
+            <span class="readiness-pill"><span class="dot ${active && active.integrity === 'verified' ? 'ok' : 'warn'}"></span><span>${esc(summary)}</span></span>
+          </div>
+          <div class="runtimes-dir"><span class="runtimes-dir-text" title="${esc(state?.buildsDir ?? '')}">${state?.buildsDir ? `Managed builds folder: ${esc(state.buildsDir)}` : 'ZIP builds are extracted into the Sub-Box profile builds folder.'}</span></div>
+        </div>
+        <div class="runtimes-top-actions">
+          <button type="button" class="btn sm primary" data-action="builds-import-zip"${busy ? ' disabled' : ''}>${icons.upload}<span>Import build ZIP…</span></button>
+          <button type="button" class="btn sm" data-action="builds-import-folder"${busy ? ' disabled' : ''}>${icons.folder}<span>Add build folder…</span></button>
+          <button type="button" class="btn sm" data-action="builds-refresh"${buildsBusy ? ' disabled' : ''}>${icons.refresh}<span>Recheck</span></button>
+        </div>
+      </section>
+      ${renderModsCallout(
+        'Switching builds never duplicates game assets.',
+        'Only the runtime executable changes. The game folder, saves, settings.ini, shader cache and mods keep their configured locations, so every build shares them. Activating re-checks the executable SHA-256 first.',
+        active && previous
+          ? `<button type="button" class="btn sm" data-action="builds-rollback"${busy || previous.integrity !== 'verified' ? ' disabled' : ''} title="${esc(previous.exePath)}">Rollback to ${esc(previous.name)}</button>`
+          : '',
+      )}
+      ${buildsError && state ? renderModsCallout('Build action failed.', esc(buildsError)) : ''}
+      <section class="card" aria-label="Registered builds">${rows}</section>
+      <section class="runtimes-header-bar">
+        <div class="runtimes-summary">
+          <div class="runtimes-summary-top"><span class="card-title">Version history</span></div>
+          <div class="runtimes-dir"><span class="runtimes-dir-text">Imports, activations, rollbacks and removed registrations.</span></div>
+        </div>
+      </section>
+      <section class="card" aria-label="Build history">${history}</section>
+    </div>`
+}
+
+async function refreshBuilds(rerender = true): Promise<void> {
+  const request = ++buildsRequest
+  try {
+    const next = await invoke<BuildState>('list_builds', { config })
+    if (request !== buildsRequest) return
+    buildState = next
+    buildsError = undefined
+  } catch (error) {
+    if (request !== buildsRequest) return
+    buildsError = String(error)
+  }
+  if (tab === 'Builds' && rerender) renderPane()
+  else if (tab === 'Play') {
+    updateFactsBar()
+    updateChrome()
+  }
+}
+
+async function afterBuildSwitch(notice: string): Promise<void> {
+  setNotice(notice)
+  // The runtime folder changed: drop cached runtime/mod state and re-verify.
+  packages = []
+  runtimesChecked = false
+  runtimeRequest++
+  modList = undefined
+  modsError = undefined
+  modsRequest++
+  await refreshReady()
+  void refreshRuntimes(false)
+  if (tab === 'Mods') void refreshMods()
+  if (tab === 'Builds') renderPane()
+  else updateChrome()
+}
+
+/* ============================================================================
  * Main View Renderer
  * ============================================================================ */
 
@@ -3035,6 +3232,9 @@ function renderPane(): void {
   switch (tab) {
     case 'Play':
       pane.innerHTML = renderPlay()
+      break
+    case 'Builds':
+      pane.innerHTML = renderBuilds()
       break
     case 'Setup':
       pane.innerHTML = renderSetup()
@@ -3173,6 +3373,7 @@ async function changePath(key: keyof Paths | 'mfgUnlocker', value: string): Prom
       packages = []
       runtimesChecked = false
       runtimeRequest++
+      void refreshBuilds(false)
       void refreshRuntimes(tab === 'Runtimes')
       modList = undefined
       modsError = undefined
@@ -3920,6 +4121,7 @@ function selectTab(next: Tab, focus = false): void {
     if (canvas) canvas.scrollTop = 0
     if (tab === 'Settings' || tab === 'Play') void refreshSettings()
     if (tab === 'Runtimes' && !runtimeBusy) void refreshRuntimes()
+    if (tab === 'Builds' && !buildsBusy) void refreshBuilds()
     if (tab === 'Setup') void refreshSetup()
     if (tab === 'Mods') {
       modReplace = undefined
@@ -3938,6 +4140,97 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'dismiss-notice':
       setNotice()
       break
+    case 'builds-refresh':
+      await refreshBuilds()
+      break
+    case 'builds-import-zip':
+    case 'builds-import-folder': {
+      if (buildsBusy || isBusyProcess() || runtimeBusy) break
+      const isZip = name === 'builds-import-zip'
+      const chosen = await open({
+        title: isZip ? 'Import a Subzki runtime build ZIP' : 'Add a local build folder',
+        directory: !isZip,
+        multiple: false,
+        filters: isZip ? [{ name: 'ZIP archives', extensions: ['zip'] }] : undefined,
+      })
+      if (typeof chosen !== 'string') break
+      buildsBusy = true
+      buildsError = undefined
+      if (tab === 'Builds') renderPane()
+      try {
+        buildState = await invoke<BuildState>('import_build', { config, source: chosen, name: null })
+        setNotice(isZip ? 'Build archive imported and verified. Activate it to use it.' : 'Build folder registered. Activate it to use it.')
+      } catch (error) {
+        buildsError = String(error)
+        setNotice(error, true)
+      } finally {
+        buildsBusy = false
+        if (tab === 'Builds') renderPane()
+        else if (tab === 'Play') updateFactsBar()
+        updateChrome()
+      }
+      break
+    }
+    case 'builds-activate': {
+      const id = triggerBtn?.dataset.buildId ?? ''
+      if (!id || buildsBusy || isBusyProcess() || runtimeBusy) break
+      buildsBusy = true
+      buildsError = undefined
+      if (tab === 'Builds') renderPane()
+      try {
+        const outcome = await invoke<ActivateOutcome>('activate_build', { config, id })
+        config = outcome.config
+        buildState = outcome.state
+        const name = outcome.state.builds.find(build => build.id === id)?.name ?? 'build'
+        buildsBusy = false
+        await afterBuildSwitch(`Activated ${name}.`)
+      } catch (error) {
+        buildsError = String(error)
+        setNotice(error, true)
+        buildsBusy = false
+        if (tab === 'Builds') renderPane()
+      }
+      break
+    }
+    case 'builds-rollback': {
+      if (buildsBusy || isBusyProcess() || runtimeBusy) break
+      buildsBusy = true
+      buildsError = undefined
+      if (tab === 'Builds') renderPane()
+      try {
+        const outcome = await invoke<ActivateOutcome>('rollback_build', { config })
+        config = outcome.config
+        buildState = outcome.state
+        const name = outcome.state.builds.find(build => build.active)?.name ?? 'the previous build'
+        buildsBusy = false
+        await afterBuildSwitch(`Rolled back to ${name}.`)
+      } catch (error) {
+        buildsError = String(error)
+        setNotice(error, true)
+        buildsBusy = false
+        if (tab === 'Builds') renderPane()
+      }
+      break
+    }
+    case 'builds-forget': {
+      const id = triggerBtn?.dataset.buildId ?? ''
+      if (!id || buildsBusy || isBusyProcess() || runtimeBusy) break
+      buildsBusy = true
+      buildsError = undefined
+      try {
+        buildState = await invoke<BuildState>('forget_build', { config, id })
+        setNotice('Registration removed. Build files were not deleted.')
+      } catch (error) {
+        buildsError = String(error)
+        setNotice(error, true)
+      } finally {
+        buildsBusy = false
+        if (tab === 'Builds') renderPane()
+        else if (tab === 'Play') updateFactsBar()
+        updateChrome()
+      }
+      break
+    }
     case 'mods-add':
       await pickMod()
       break
@@ -4927,6 +5220,15 @@ async function main(): Promise<void> {
           setNotice(process.message, process.failed)
         }
         if (process.kind === 'play') void refreshSettings()
+        if (process.message) {
+          boot.lastSession = {
+            kind: process.kind,
+            message: process.message,
+            failed: !!process.failed,
+            finishedAt: Math.floor(Date.now() / 1000),
+          }
+          if (tab === 'Play') updateFactsBar()
+        }
       }
       updateChrome()
     }),
@@ -4977,6 +5279,7 @@ async function main(): Promise<void> {
   }
 
   void refreshReady()
+  void refreshBuilds(false)
   void refreshSettings()
   void refreshBindings()
   if (config.paths.larpExe) {

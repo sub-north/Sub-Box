@@ -661,7 +661,7 @@ mod tests {
         assert_eq!(report.config.paths.larp_exe, teq_exe);
         assert_eq!(report.config.paths.data_dir, teq_data);
         assert_eq!(report.config.paths.shader_replace, teq_shaders);
-        assert_eq!(report.config.theme.preset, "sunset");
+        assert_eq!(report.config.theme.preset, "subbox");
 
         // Verify VODKA paths & options were imported
         assert_eq!(report.config.paths.game_dir, vodka_game);

@@ -33,6 +33,15 @@ impl Kind {
             Self::Profile => "NVIDIA Shader Profile",
         }
     }
+
+    /// Stable key written to `last-session.json` and read by the dashboard.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Play => "play",
+            Self::Shaders => "shaders",
+            Self::Profile => "profile",
+        }
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -724,6 +733,7 @@ impl Runner {
         };
         drop(active);
         let runner = self.clone();
+        let base_dir = base.to_owned();
         output.message(format!("Starting {}", kind.label()));
         thread::spawn(move || {
             output.note(format!(
@@ -763,6 +773,9 @@ impl Runner {
                     }
                 }
             };
+            if let Err(error) = crate::session::write(&base_dir, kind.key(), &message, output.status.failed) {
+                eprintln!("launcher: could not save the last session record: {error:#}");
+            }
             output.note(&message);
             output.message(message);
             *active = Active::default();
@@ -1183,11 +1196,12 @@ mod tests {
         use std::ffi::OsStr;
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
+        fs::create_dir_all(root.join("shader-replace")).unwrap();
         fs::write(root.join(GAME_EXE), b"exe").unwrap();
         let mut config = Config {
             paths: config::Paths {
                 game_dir: root.to_owned(),
-                larp_exe: root.join("tequila.exe"),
+                larp_exe: root.join("subzki.exe"),
                 data_dir: root.join("data"),
                 cache_dir: root.join("cache"),
                 ..Default::default()
@@ -1214,12 +1228,13 @@ mod tests {
         let game = temp.path().join("game");
         let runtime = game.join("bin").join("dlss-int8");
         fs::create_dir_all(&runtime).unwrap();
+        fs::create_dir_all(root.join("shader-replace")).unwrap();
         fs::write(runtime.join("dlssg_sm86.dll"), b"marker").unwrap();
         fs::write(game.join(GAME_EXE), b"exe").unwrap();
         let mut config = Config {
             paths: config::Paths {
                 game_dir: game,
-                larp_exe: root.join("vodka.exe"),
+                larp_exe: root.join("subzki.exe"),
                 data_dir: temp.path().join("data"),
                 cache_dir: temp.path().join("cache"),
                 ..Default::default()
@@ -1337,12 +1352,13 @@ mod tests {
         let game = temp.path().join("game");
         let runtime = game.join("bin").join("dlss-int8");
         fs::create_dir_all(&runtime).unwrap();
+        fs::create_dir_all(root.join("shader-replace")).unwrap();
         fs::write(runtime.join("dlssg_sm86.dll"), b"marker").unwrap();
         fs::write(game.join(GAME_EXE), b"exe").unwrap();
         let mut config = Config {
             paths: config::Paths {
                 game_dir: game,
-                larp_exe: root.join("vodka.exe"),
+                larp_exe: root.join("subzki.exe"),
                 data_dir: temp.path().join("data"),
                 cache_dir: temp.path().join("cache"),
                 ..Default::default()

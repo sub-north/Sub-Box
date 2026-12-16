@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bindings;
+mod builds;
 mod config;
 mod hardware;
 mod migrate;
@@ -8,6 +9,7 @@ mod mods;
 mod pcsetup;
 mod process;
 mod runtimes;
+mod session;
 mod settings;
 mod updater;
 
@@ -25,7 +27,7 @@ use tauri::{AppHandle, Manager, State, WindowEvent, async_runtime};
 
 #[derive(Clone)]
 struct Launcher {
-    base: PathBuf,
+    pub(crate) base: PathBuf,
     operations: Arc<Mutex<()>>,
     settings_io: Arc<Mutex<()>>,
     runner: process::Runner,
@@ -46,6 +48,7 @@ struct Bootstrap {
     default_launch: LaunchOptions,
     definitions: Vec<settings::Definition>,
     notice: Option<String>,
+    last_session: Option<session::LastSession>,
 }
 
 #[tauri::command]
@@ -61,6 +64,7 @@ fn bootstrap(state: State<'_, Launcher>) -> Bootstrap {
         default_launch: LaunchOptions::default(),
         definitions: settings::definitions(),
         notice,
+        last_session: session::read(&state.base),
     }
 }
 
@@ -420,6 +424,11 @@ fn main() {
             mods::move_mod,
             mods::set_mods_off,
             mods::open_mods_folder,
+            builds::list_builds,
+            builds::import_build,
+            builds::activate_build,
+            builds::rollback_build,
+            builds::forget_build,
         ])
         .run(tauri::generate_context!())
         .expect("Sub-Box launcher failed to start");
