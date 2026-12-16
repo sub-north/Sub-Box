@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open } from '@tauri-apps/plugin-dialog'
-import subBoxMarkUrl from './assets/sub-box-mark.svg'
+import subBoxMarkUrl from './assets/sub-box-mark.png'
 import {
   advancedEngineFields,
   advancedGroup,

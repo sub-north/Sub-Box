@@ -14,7 +14,7 @@ The Tequila launcher is **Tauri 2 (Rust) + a vanilla TypeScript/Vite frontend** 
 
 ```
 index.html, package.json, pnpm-lock.yaml, tsconfig.json   Vite + TypeScript frontend
-src/                         main.ts, controls.ts, palette.ts, types.ts, CSS, assets/sub-box-mark.svg
+src/                         main.ts, controls.ts, palette.ts, types.ts, CSS, assets/sub-box-mark.png
 src-tauri/                   Tauri 2 Rust backend
   src/main.rs                commands + app setup
   src/builds.rs              local build registry (ZIP/folder import, SHA-256, activate, rollback, history)
@@ -26,7 +26,7 @@ src-tauri/                   Tauri 2 Rust backend
   src/process.rs             process launcher, live logs, crash diagnosis, shader progress
   src/config.rs, settings.rs, bindings.rs, runtimes.rs, mods.rs, pcsetup.rs, migrate.rs, updater.rs, hardware.rs
   shipped-shaders.txt        shipped shader file names used to audit shader-replace/
-  icons/icon.ico             Sub-Box chrome S icon
+  icons/icon.ico             Sub-Box purple S icon (generated from sub-box-mark.png)
 crates/larp-modman/          vendored std-only mods folder manager (from Tequila crates/larp-modman)
 crates/larp-game/src/settings.rs   vendored title settings definitions (from Tequila crates/larp-game)
 ```
@@ -52,7 +52,7 @@ cargo test --manifest-path crates/larp-modman/Cargo.toml
 
 ## What works
 
-- **Identity:** Sub-Box / Subzki naming, black/deep-purple default theme, chrome metallic S mark (SVG) and generated `icon.ico`, `dev.subbox.launcher` app identifier, GPL/attribution notice in PC Setup → About.
+- **Identity:** Sub-Box / Subzki naming, black/deep-purple default theme, supplied purple ribbon S mark (`src/assets/sub-box-mark.png`, generated 512 px mark + multi-size `icon.ico`/`icon.png`), `dev.subbox.launcher` app identifier, GPL/attribution notice in PC Setup → About.
 - **Dashboard (Play):** hero status, Play / Prepare Shaders, quick settings, performance presets panel, facts bar showing GPU, active build + integrity, game folder, runtime verification, applied profile and the last recorded session.
 - **Performance presets (pass 2):** editable Subzki Balanced, Subzki Quality (default target profile), Subzki Performance, Subzki Low Memory, Subzki Stability, Subzki Experimental, Series S, Series X and Custom. Apply writes real launcher fields and validated `settings.ini` overrides; edits persist in `launcher-config.json` (`presets.overrides`); GPU/Series S capability gates adapt DLSS-only fields with warnings; "Capture current as Custom" snapshots current launch fields and managed settings. See `docs/DEFAULTS.md` for the complete default/preset contract.
 - **Target-profile fresh defaults:** new profiles start at Series X, 3440×1440, ultrawide on, 2048 MB VRAM mip cache, FPS overlay visible, hardware RT, Preset K DLSS and MFG-Unlocker on. Existing `launcher-config.json` values are never overwritten by these defaults.
