@@ -1,31 +1,20 @@
 use std::{env, fs, path::PathBuf};
 
+/// Shipped shader file names (lower case) the runtime's `shader-replace/`
+/// folder is expected to contain. The runtime ships the shader files; the
+/// launcher keeps this manifest (generated from Tequila pre-0.3.0's
+/// `shaders/replace/`) to audit foreign packs mixed into the folder.
 fn emit_shipped_shaders() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let shaders_dir = manifest_dir.join("../../shaders/replace");
-    println!("cargo:rerun-if-changed={}", shaders_dir.display());
-
-    let mut names: Vec<String> = Vec::new();
-    if let Ok(entries) = fs::read_dir(&shaders_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-            let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-                continue;
-            };
-            let shipped = match ext.to_ascii_lowercase().as_str() {
-                "hlsl" => path.with_extension("dxil"),
-                "views" | "interface" | "cbvs" | "srvs" | "tsrvs" | "tuavs" => path,
-                _ => continue,
-            };
-            if let Some(name) = shipped.file_name().and_then(|n| n.to_str()) {
-                names.push(name.to_ascii_lowercase());
-            }
-        }
-    }
-    names.sort();
+    let manifest = manifest_dir.join("shipped-shaders.txt");
+    println!("cargo:rerun-if-changed={}", manifest.display());
+    let text = fs::read_to_string(&manifest).unwrap_or_default();
+    let mut names: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    names.sort_unstable();
     names.dedup();
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());

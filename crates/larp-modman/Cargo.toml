@@ -1,0 +1,17 @@
+[package]
+name = "larp-modman"
+description = "Mods folder manager: list, enable, disable, add, remove and order mods (launcher and CLI)"
+version = "0.3.0-pre"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+publish = false
+
+# Vendored from Tequila pre-0.3.0 (crates/larp-modman) so the Sub-Box launcher
+# project builds standalone. std only, on purpose: the launcher links this
+# crate and must not pick up engine dependencies through it.
+[dependencies]
+
+[[bin]]
+name = "subbox-mods"
+path = "src/main.rs"
