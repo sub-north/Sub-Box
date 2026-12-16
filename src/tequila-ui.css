@@ -1384,3 +1384,94 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+
+/* ============================================================================
+ * Shader & cache management (pass 3) and save checkpoints
+ * ============================================================================ */
+
+.cache-cat-row.is-selected {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.cache-cat-check {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  flex: none;
+}
+
+.cache-warn-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.cache-identity-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px 16px 6px;
+}
+
+@media (max-width: 980px) {
+  .cache-identity-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cache-identity-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cache-identity-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+}
+
+.cache-identity-value {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.cache-identity-cell small,
+.cache-fingerprint-note {
+  display: block;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.cache-fingerprint-note {
+  margin: 0;
+  padding: 4px 16px 14px;
+  color: var(--fg-subtle);
+}
+
+.cache-confirm {
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
+}
+
+.backup-label-input {
+  width: 170px;
+  height: 30px;
+}
+
+@media (max-width: 980px) {
+  .backup-label-input {
+    width: 130px;
+  }
+}

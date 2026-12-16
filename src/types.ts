@@ -1,5 +1,5 @@
 export type Values = Record<string, string>
-export type Tab = 'Play' | 'Builds' | 'Setup' | 'Settings' | 'Runtimes' | 'Mods' | 'Console'
+export type Tab = 'Play' | 'Builds' | 'Setup' | 'Settings' | 'Runtimes' | 'Cache' | 'Mods' | 'Console'
 
 /** A .dll or .asi in the mods folder, as `src-tauri/src/mods.rs` sends it. */
 export interface ModRow {
@@ -63,6 +63,7 @@ export interface LaunchOptions {
   asyncCompute: boolean
   weatherFix: boolean
   rainFix: boolean
+  prepareShadersBeforePlay: boolean
   dsTriggers: boolean
   dsTriggerStrength: string
   dsLightbar: string
@@ -352,4 +353,182 @@ export interface VodkaImportReport {
   backupPath: string
   importedSections: string[]
   config: Config
+}
+
+
+/* Shader / cache inventory (src-tauri/src/cache.rs) */
+export interface CacheCategory {
+  id: string
+  label: string
+  description: string
+  paths: string[]
+  exists: boolean
+  clearable: boolean
+  sizeBytes: number
+  files: number
+  newest: number | null
+  oldest: number | null
+  detail: string
+}
+
+export interface CacheManifestInfo {
+  path: string
+  fileName: string
+  sizeBytes: number
+  entries: number | null
+  state: string
+  modified: number | null
+}
+
+export interface CachePipelineIndexInfo {
+  path: string
+  fileName: string
+  sizeBytes: number
+  tagOk: boolean | null
+  modified: number | null
+}
+
+export interface CacheIdentity {
+  runtimeExe: string
+  runtimePresent: boolean
+  exeSha256: string | null
+  buildId: string | null
+  buildName: string | null
+  shaderReplaceDir: string | null
+  shaderReplaceFingerprint: string | null
+  d3d12coreSha256: string | null
+  launcherFingerprint: string | null
+  fingerprintNote: string
+}
+
+export interface CacheAssociation {
+  exeSha256: string
+  launcherFingerprint: string
+  runtimeExe: string
+  buildId: string | null
+  buildName: string | null
+  shaderReplaceFingerprint: string | null
+  d3d12coreSha256: string | null
+  stampedAt: number
+}
+
+export interface CacheInventory {
+  cacheDir: string
+  cacheDirExists: boolean
+  totalSizeBytes: number
+  totalFiles: number
+  newest: number | null
+  oldest: number | null
+  categories: CacheCategory[]
+  manifests: CacheManifestInfo[]
+  legacyManifests: CacheManifestInfo[]
+  pipelineIndex: CachePipelineIndexInfo[]
+  tempFiles: string[]
+  readiness: 'ready' | 'partial' | 'interrupted' | 'missing' | string
+  readinessDetail: string
+  identity: CacheIdentity
+  association: CacheAssociation | null
+  associationStatus: 'match' | 'mismatch' | 'none' | 'identity-unavailable' | string
+  warnings: string[]
+}
+
+export interface ClearedCacheCategory {
+  id: string
+  label: string
+  freedBytes: number
+  filesRemoved: number
+  paths: string[]
+  errors: string[]
+}
+
+export interface ClearCacheOutcome {
+  cleared: ClearedCacheCategory[]
+  freedBytes: number
+  filesRemoved: number
+  inventory: CacheInventory
+}
+
+/* Save checkpoints / backups (src-tauri/src/saves.rs) */
+export interface SaveCheckpoint {
+  id: string
+  label: string
+  kind: string
+  createdAt: number
+  files: number
+  bytes: number
+  slots: number
+  dataDir: string
+  savesDir: string
+  signature: string | null
+  archiveSha256: string | null
+  note: string | null
+}
+
+export interface SaveExportFile {
+  name: string
+  path: string
+  sizeBytes: number
+  modified: number | null
+}
+
+export interface SaveState {
+  dataDir: string
+  savesDir: string
+  savesExists: boolean
+  currentFiles: number
+  currentBytes: number
+  currentSlots: number
+  checkpoints: SaveCheckpoint[]
+  exports: SaveExportFile[]
+  checkpointsDir: string
+  exportsDir: string
+  warnings: string[]
+}
+
+export interface CheckpointOutcome {
+  checkpoint: SaveCheckpoint
+  state: SaveState
+}
+
+export interface RestoreSaveOutcome {
+  checkpointId: string
+  label: string
+  files: number
+  bytes: number
+  preRestoreCheckpointId: string | null
+  previousSavesBackup: string | null
+  state: SaveState
+}
+
+export interface ExportSaveOutcome {
+  path: string
+  files: number
+  bytes: number
+  sha256: string
+  label: string
+  state: SaveState
+}
+
+export interface ImportSaveOutcome {
+  checkpoint: SaveCheckpoint
+  archiveSha256: string
+  state: SaveState
+}
+
+
+/* Per-build configuration snapshots (src-tauri/src/snapshots.rs) */
+export interface BuildSnapshotInfo {
+  buildId: string
+  buildName: string
+  capturedAt: number
+  settingsCount: number
+  path: string
+}
+
+export interface RestoreSnapshotOutcome {
+  config: Config
+  settings: Values
+  settingsWritten: boolean
+  warnings: string[]
+  buildName: string
 }

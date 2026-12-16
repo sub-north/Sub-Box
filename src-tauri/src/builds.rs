@@ -245,7 +245,7 @@ pub fn builds_dir(base: &Path) -> PathBuf {
     base.join(BUILDS_DIR)
 }
 
-fn load_registry(base: &Path) -> Result<Registry> {
+pub(crate) fn load_registry(base: &Path) -> Result<Registry> {
     let path = registry_path(base);
     match fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).with_context(|| format!("Reading {}", path.display())),
@@ -580,6 +580,16 @@ fn activate_record(base: &Path, registry: &mut Registry, config: &mut Config, re
         }
     );
     validate_path("larpExe", &record.exe_path)?;
+    // Automatic save checkpoint before a build switch (best-effort; the saves
+    // folder itself is never modified by switching builds).
+    if let Err(error) = crate::saves::auto_checkpoint(
+        base,
+        &config.paths.data_dir,
+        "auto-build-switch",
+        &format!("Before activating {}", record.name),
+    ) {
+        eprintln!("launcher: automatic save checkpoint before build switch failed: {error:#}");
+    }
     let current_active = effective_active_id(registry, config);
     let mut next_config = config.clone();
     next_config.paths.larp_exe = record.exe_path.clone();

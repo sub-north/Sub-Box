@@ -2,6 +2,7 @@
 
 mod bindings;
 mod builds;
+mod cache;
 mod config;
 mod hardware;
 mod migrate;
@@ -10,8 +11,10 @@ mod pcsetup;
 mod presets;
 mod process;
 mod runtimes;
+mod saves;
 mod session;
 mod settings;
+mod snapshots;
 mod updater;
 
 use std::{
@@ -31,7 +34,7 @@ struct Launcher {
     pub(crate) base: PathBuf,
     operations: Arc<Mutex<()>>,
     settings_io: Arc<Mutex<()>>,
-    runner: process::Runner,
+    pub(crate) runner: process::Runner,
 }
 
 type Reply<T> = std::result::Result<T, String>;
@@ -438,6 +441,17 @@ fn main() {
             presets::save_preset,
             presets::reset_preset,
             presets::capture_custom_preset,
+            cache::cache_status,
+            cache::clear_cache,
+            cache::open_cache_folder,
+            saves::save_checkpoints_state,
+            saves::create_save_checkpoint,
+            saves::restore_save_checkpoint,
+            saves::export_save_profile,
+            saves::import_save_profile,
+            snapshots::list_build_snapshots,
+            snapshots::capture_build_snapshot,
+            snapshots::restore_build_snapshot,
         ])
         .run(tauri::generate_context!())
         .expect("Sub-Box launcher failed to start");

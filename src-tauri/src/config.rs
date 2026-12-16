@@ -69,6 +69,11 @@ pub struct LaunchOptions {
     pub weather_fix: bool,
     /// Opt-in runtime Rain Fix (`LARP_RAIN_FIX=1`, VODKA 0.7.4 port in Subzki).
     pub rain_fix: bool,
+    /// Run the existing Prepare Shaders preparation before Play and only start
+    /// the game if it succeeds. Fresh profiles default to `true`; existing
+    /// `launcher-config.json` files that predate this field load as `false`
+    /// (manual preparation, previous behaviour) until enabled in Settings.
+    pub prepare_shaders_before_play: bool,
     pub ds_triggers: bool,
     pub ds_trigger_strength: String,
     pub ds_lightbar: String,
@@ -111,6 +116,7 @@ impl Default for LaunchOptions {
             async_compute: true,
             weather_fix: false,
             rain_fix: false,
+            prepare_shaders_before_play: true,
             ds_triggers: true,
             ds_trigger_strength: "strong".into(),
             ds_lightbar: "dynamic".into(),
@@ -219,6 +225,13 @@ impl Config {
             Ok(bytes) => {
                 let mut config: Self = serde_json::from_slice(&bytes)
                     .with_context(|| format!("Reading {}", path.display()))?;
+                // Existing profiles predate automatic shader preparation: keep
+                // their previous manual behaviour instead of switching it on.
+                // The field is not marked dirty, so the file stays untouched
+                // until the user saves; once written, the stored value applies.
+                if !String::from_utf8_lossy(&bytes).contains("\"prepareShadersBeforePlay\"") {
+                    config.launch.prepare_shaders_before_play = false;
+                }
                 let beside = env::current_exe()
                     .ok()
                     .and_then(|exe| exe.parent().map(Path::to_owned));

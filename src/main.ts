@@ -53,9 +53,19 @@ import type {
   Bindings,
   BindingsPayload,
   Bootstrap,
+  BuildSnapshotInfo,
   BuildState,
   BuildView,
+  CacheCategory,
+  CacheInventory,
+  CheckpointOutcome,
+  ClearCacheOutcome,
   Config,
+  ExportSaveOutcome,
+  ImportSaveOutcome,
+  RestoreSaveOutcome,
+  RestoreSnapshotOutcome,
+  SaveState,
   Definition,
   Hardware,
   LaunchOptions,
@@ -100,6 +110,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'Setup', label: 'PC Setup', icon: icons.setup },
   { id: 'Settings', label: 'Settings', icon: icons.settings },
   { id: 'Runtimes', label: 'Runtimes', icon: icons.runtimes },
+  { id: 'Cache', label: 'Shaders', icon: icons.shaders },
   { id: 'Mods', label: 'Mods', icon: icons.mods },
   { id: 'Console', label: 'Console', icon: icons.console },
 ]
@@ -169,6 +180,19 @@ let presets: PerformancePreset[] = []
 let presetEditing: string | null = null
 let presetDraft: PerformancePreset | null = null
 let presetBusy = false
+let buildSnapshots: Record<string, BuildSnapshotInfo> = {}
+let cacheInventory: CacheInventory | undefined
+let cacheError: string | undefined
+let cacheBusy = false
+let cacheSelected: string[] = []
+let cacheConfirm = false
+let cacheRequest = 0
+let backupState: SaveState | undefined
+let backupError: string | undefined
+let backupBusy = false
+let backupLabel = ''
+let backupConfirm: string | null = null
+let backupRequest = 0
 /** A picked file that would replace an installed mod, waiting for confirmation. */
 let modReplace: string | undefined
 let settingsRequest = 0
@@ -697,6 +721,7 @@ function ingestLogMetrics(line: LogLine): void {
 
 function getPageTitleHtml(): string {
   if (tab === 'Setup') return 'PC <b>Setup</b>'
+  if (tab === 'Cache') return 'Shaders &amp; <b>cache</b>'
   if (tab !== 'Play') return esc(tab)
   if (process?.active && process.kind === 'play') return 'Playing <b>GTA VI</b>'
   if (process?.active && process.kind === 'shaders') return 'Preparing <b>shaders</b>'
@@ -722,6 +747,10 @@ function getTopbarSubtitle(): string {
         ? `${verified} / ${packages.length} verified · SHA-256`
         : 'Signed runtimes & MFG-Unlocker'
     }
+    case 'Cache':
+      return cacheInventory
+        ? `${cacheInventory.readiness} · ${formatBytes(cacheInventory.totalSizeBytes)} in ${cacheInventory.totalFiles.toLocaleString()} file(s)`
+        : 'Shader translations, pipeline blobs and warm-manifest readiness'
     case 'Mods':
       return 'Add, order and switch off the mods loaded with the game.'
     case 'Console':
@@ -3094,11 +3123,13 @@ function renderBuildIntegrity(build: BuildView): string {
 function renderBuildRow(build: BuildView): string {
   const busy = buildsBusy || isBusyProcess() || runtimeBusy
   const dot = build.integrity === 'verified' ? 'ok' : 'warn'
+  const snapshot = buildSnapshots[build.id]
   const tags = [
     build.active ? '<span class="runtime-tag setup-tag-ok">Active</span>' : '',
     build.previous ? '<span class="runtime-tag">Previous · rollback</span>' : '',
     `<span class="runtime-tag">${esc(build.source === 'zip' ? 'ZIP archive' : 'Folder')}</span>`,
     build.managed ? '<span class="runtime-tag">Managed copy</span>' : '',
+    snapshot ? '<span class="runtime-tag setup-tag-ok">Config snapshot</span>' : '',
     renderBuildIntegrity(build),
   ]
     .filter(Boolean)
@@ -3118,12 +3149,19 @@ function renderBuildRow(build: BuildView): string {
         </div>
         <p class="runtime-detail">${esc(build.exePath)}</p>
         <p class="runtime-files-note">Executable SHA-256 <code title="${esc(build.exeSha256)}">${esc(build.exeSha256.slice(0, 16))}…</code> · ${archiveLine}Imported ${esc(formatBuildTime(build.importedAt))}</p>
+        <p class="runtime-files-note">${snapshot ? `Config snapshot ${esc(formatBuildTime(snapshot.capturedAt))} · ${snapshot.settingsCount} settings.ini override(s) saved` : 'No configuration snapshot saved for this build yet.'}</p>
       </div>
       <div class="runtime-actions">
         ${
           build.active
             ? ''
             : `<button type="button" class="btn sm primary" data-action="builds-activate" data-build-id="${esc(build.id)}"${canActivate ? '' : ' disabled'}>${icons.check}<span>Activate</span></button>`
+        }
+        <button type="button" class="btn sm" data-action="builds-snapshot-save" data-build-id="${esc(build.id)}"${busy ? ' disabled' : ''} title="Snapshot the current launcher launch options and settings.ini overrides for this build">Save config</button>
+        ${
+          snapshot
+            ? `<button type="button" class="btn sm" data-action="builds-snapshot-restore" data-build-id="${esc(build.id)}"${busy ? ' disabled' : ''} title="Restore this build's saved launch options and settings.ini overrides">Load config</button>`
+            : ''
         }
         <button type="button" class="btn sm ghost" data-action="builds-forget" data-build-id="${esc(build.id)}"${canForget ? '' : ' disabled'} title="Remove the registration only; files are never deleted">Forget</button>
       </div>
@@ -3219,6 +3257,18 @@ async function refreshBuilds(rerender = true): Promise<void> {
   }
 }
 
+async function refreshBuildSnapshots(rerender = true): Promise<void> {
+  try {
+    const list = await invoke<BuildSnapshotInfo[]>('list_build_snapshots')
+    const map: Record<string, BuildSnapshotInfo> = {}
+    for (const info of list) map[info.buildId] = info
+    buildSnapshots = map
+  } catch {
+    // Keep the previously shown snapshot metadata; capture/restore report errors directly.
+  }
+  if (rerender && tab === 'Builds') renderPane()
+}
+
 async function afterBuildSwitch(notice: string): Promise<void> {
   setNotice(notice)
   // The runtime folder changed: drop cached runtime/mod state and re-verify.
@@ -3233,6 +3283,363 @@ async function afterBuildSwitch(notice: string): Promise<void> {
   if (tab === 'Mods') void refreshMods()
   if (tab === 'Builds') renderPane()
   else updateChrome()
+}
+
+/* ============================================================================
+ * Shader & cache management (brief section 07)
+ * ============================================================================ */
+
+function cacheReadinessDot(readiness: string): string {
+  return readiness === 'ready' ? 'ok' : readiness === 'missing' ? 'hollow' : 'warn'
+}
+
+function cacheReadinessLabel(readiness: string): string {
+  if (readiness === 'ready') return 'Warm manifest ready'
+  if (readiness === 'interrupted') return 'Interrupted preparation detected'
+  if (readiness === 'partial') return 'Partial / rebuild needed'
+  return 'No cache yet'
+}
+
+function cacheManifestTag(state: string): string {
+  if (state === 'ok') return '<span class="runtime-tag setup-tag-ok">valid · BLAKE3 ok</span>'
+  if (state === 'empty') return '<span class="runtime-tag setup-tag-warn">valid · empty</span>'
+  if (state === 'legacy-v1') return '<span class="runtime-tag">legacy v1 · untouched</span>'
+  return `<span class="runtime-tag setup-tag-bad">${esc(state)}</span>`
+}
+
+function renderCacheCategoryRow(cat: CacheCategory, busy: boolean): string {
+  const selected = cacheSelected.includes(cat.id)
+  const selectable = cat.clearable && cat.exists && !busy
+  return `
+    <article class="runtime-row cache-cat-row${selected ? ' is-selected' : ''}">
+      <div class="runtime-info">
+        <div class="runtime-title-line">
+          <input type="checkbox" class="cache-cat-check" data-cache-toggle="${esc(cat.id)}"${selected ? ' checked' : ''}${selectable ? '' : ' disabled'} aria-label="Select ${esc(cat.label)} for clearing">
+          <span class="dot ${cat.files > 0 ? 'ok' : 'hollow'}"></span>
+          <h2 class="runtime-title">${esc(cat.label)}</h2>
+          <span class="runtime-tag">${esc(cat.id)}</span>
+          <span class="runtime-folder-tag">${formatBytes(cat.sizeBytes)} · ${cat.files.toLocaleString()} file(s)</span>
+        </div>
+        <p class="runtime-detail">${esc(cat.description)}</p>
+        <p class="runtime-files-note">${esc(cat.detail)}${cat.paths.length ? ` · ${esc(cat.paths[0])}${cat.paths.length > 1 ? ` (+${cat.paths.length - 1} more)` : ''}` : ''}</p>
+        <p class="runtime-files-note">Newest ${cat.newest ? esc(formatBuildTime(cat.newest)) : '—'} · Oldest ${cat.oldest ? esc(formatBuildTime(cat.oldest)) : '—'}${cat.clearable ? ' · selectable for clearing' : ' · never cleared by Sub-Box'}</p>
+      </div>
+    </article>`
+}
+
+function renderCache(): string {
+  const inv = cacheInventory
+  if (!inv) {
+    return `<div class="runtimes-stack"><section class="card"><div class="empty-state">${cacheError ? esc(cacheError) : 'Scanning shader and pipeline cache…'}</div></section></div>`
+  }
+  const busy = cacheBusy || isBusyProcess() || runtimeBusy
+  const selected = inv.categories.filter(cat => cacheSelected.includes(cat.id))
+  const selectedBytes = selected.reduce((sum, cat) => sum + cat.sizeBytes, 0)
+  const selectedFiles = selected.reduce((sum, cat) => sum + cat.files, 0)
+  const id = inv.identity
+  const assoc = inv.association
+  const assocLabel =
+    inv.associationStatus === 'match'
+      ? 'Associated with active runtime'
+      : inv.associationStatus === 'mismatch'
+        ? 'Stamped with another runtime configuration'
+        : inv.associationStatus === 'none'
+          ? 'Not stamped yet'
+          : 'Identity unavailable'
+  const assocTagClass = inv.associationStatus === 'match' ? 'setup-tag-ok' : inv.associationStatus === 'none' ? '' : 'setup-tag-warn'
+
+  const categoryRows = inv.categories.length
+    ? inv.categories.map(cat => renderCacheCategoryRow(cat, busy)).join('')
+    : '<div class="empty-state">No cache directories or files found yet. Run Prepare Shaders to create them.</div>'
+
+  const manifestRows = [...inv.manifests, ...inv.legacyManifests]
+  const manifestHtml = manifestRows.length
+    ? manifestRows
+        .map(
+          m => `<article class="runtime-row">
+            <div class="runtime-info">
+              <div class="runtime-title-line">
+                <span class="dot ${m.state === 'ok' ? 'ok' : m.state === 'empty' || m.state === 'legacy-v1' ? 'warn' : 'danger'}"></span>
+                <h2 class="runtime-title" title="${esc(m.path)}">${esc(m.fileName)}</h2>
+                ${cacheManifestTag(m.state)}
+                <span class="runtime-folder-tag">${formatBytes(m.sizeBytes)}${m.entries != null ? ` · ${m.entries.toLocaleString()} record(s)` : ''}</span>
+              </div>
+              <p class="runtime-files-note">Modified ${m.modified ? esc(formatBuildTime(m.modified)) : '—'}${m.state === 'legacy-v1' ? ' · legacy v1 manifests are left untouched by the runtime' : ' · header identity, sorted records and BLAKE3 digest verified'}</p>
+            </div>
+          </article>`,
+        )
+        .join('')
+    : '<div class="empty-state">No warm manifest files found. The runtime rebuilds them from pipeline descriptions when Prepare Shaders runs.</div>'
+
+  const indexHtml = inv.pipelineIndex.length
+    ? inv.pipelineIndex
+        .map(
+          f => `<article class="runtime-row">
+            <div class="runtime-info">
+              <div class="runtime-title-line">
+                <span class="dot ${f.tagOk === false ? 'danger' : f.tagOk === true ? 'ok' : 'hollow'}"></span>
+                <h2 class="runtime-title" title="${esc(f.path)}">${esc(f.fileName)}</h2>
+                <span class="runtime-tag">${f.tagOk == null ? 'text list' : f.tagOk ? 'header tag ok' : 'bad header tag'}</span>
+                <span class="runtime-folder-tag">${formatBytes(f.sizeBytes)}</span>
+              </div>
+              <p class="runtime-files-note">Modified ${f.modified ? esc(formatBuildTime(f.modified)) : '—'} · ${f.tagOk == null ? 'deep structure not parsed' : 'header tag checked; deep structure not parsed'}</p>
+            </div>
+          </article>`,
+        )
+        .join('')
+    : '<div class="empty-state">No pipeline list files found.</div>'
+
+  return `
+    <div class="runtimes-stack">
+      <section class="runtimes-header-bar">
+        <div class="runtimes-summary">
+          <div class="runtimes-summary-top">
+            <span class="card-title">Shaders &amp; cache</span>
+            <span class="readiness-pill"><span class="dot ${cacheReadinessDot(inv.readiness)}"></span><span>${esc(cacheReadinessLabel(inv.readiness))}</span></span>
+          </div>
+          <div class="runtimes-dir">
+            <span class="runtimes-dir-text" title="${esc(inv.cacheDir || 'Not configured')}">${inv.cacheDir ? `${esc(inv.cacheDir)} · ${formatBytes(inv.totalSizeBytes)} · ${inv.totalFiles.toLocaleString()} file(s)` : 'Shader Cache Directory not set (Settings → Game &amp; Paths)'}</span>
+            ${inv.cacheDir ? `<button type="button" class="btn sm icon-only ghost" data-action="cache-copy-dir" title="Copy cache directory path" aria-label="Copy cache directory path">${icons.copy}</button>` : ''}
+          </div>
+        </div>
+        <div class="runtimes-top-actions">
+          <button type="button" class="btn sm" data-action="cache-refresh"${cacheBusy ? ' disabled' : ''}>${icons.refresh}<span>Recheck</span></button>
+          <button type="button" class="btn sm" data-action="cache-open-folder"${inv.cacheDirExists ? '' : ' disabled'}>${icons.folder}<span>Open folder</span></button>
+          <button type="button" class="btn sm primary" data-process="shaders" title="Run the existing Prepare Shaders preparation (prepares shaders, pipeline blobs and the warm manifest)">${icons.shaders}<span>Prepare Shaders</span></button>
+        </div>
+      </section>
+
+      ${renderModsCallout('Cache readiness', esc(inv.readinessDetail))}
+      ${inv.warnings.length ? `<div class="callout cache-warnings" role="note"><div class="callout-body"><span class="callout-icon">${icons.info}</span><div class="callout-text"><strong>Runtime identity &amp; cache warnings</strong><ul class="cache-warn-list">${inv.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div></div></div>` : ''}
+      ${cacheError ? renderModsCallout('Cache action failed.', esc(cacheError)) : ''}
+
+      <section class="card" aria-label="Runtime cache identity">
+        <div class="cache-identity-grid">
+          <div class="cache-identity-cell">
+            <span class="cache-identity-label">Active runtime build</span>
+            <span class="cache-identity-value">${id.runtimePresent ? esc(id.buildName ?? id.runtimeExe) : 'Runtime executable missing'}</span>
+            <small>${id.runtimePresent ? `SHA-256 ${esc(id.exeSha256?.slice(0, 24) ?? 'unreadable')}…${id.buildId ? ` · build ${esc(id.buildId)}` : ' · not in build registry'}` : esc(id.runtimeExe)}</small>
+          </div>
+          <div class="cache-identity-cell">
+            <span class="cache-identity-label">Launcher cache fingerprint</span>
+            <span class="cache-identity-value" title="${esc(id.launcherFingerprint ?? '')}">${id.launcherFingerprint ? `${esc(id.launcherFingerprint.slice(0, 24))}…` : 'unavailable'}</span>
+            <small>shader-replace ${id.shaderReplaceFingerprint ? `sha256 ${esc(id.shaderReplaceFingerprint.slice(0, 12))}…` : 'not found'} · D3D12Core ${id.d3d12coreSha256 ? `${esc(id.d3d12coreSha256.slice(0, 12))}…` : 'not found in runtime folder'}</small>
+          </div>
+          <div class="cache-identity-cell">
+            <span class="cache-identity-label">Cache association</span>
+            <span class="cache-identity-value"><span class="runtime-tag ${assocTagClass}">${esc(assocLabel)}</span></span>
+            <small>${assoc ? `Last stamped ${esc(formatBuildTime(assoc.stampedAt))} for ${esc(assoc.buildName ?? assoc.runtimeExe)} (${esc(assoc.exeSha256.slice(0, 12))}…)` : 'Stamped when Play or Prepare Shaders next starts.'}</small>
+          </div>
+        </div>
+        <p class="runtime-files-note cache-fingerprint-note">${esc(id.fingerprintNote)}</p>
+      </section>
+
+      <section class="runtimes-header-bar">
+        <div class="runtimes-summary">
+          <div class="runtimes-summary-top">
+            <span class="card-title">Cache categories</span>
+            <span class="readiness-pill"><span class="dot ${selected.length ? 'warn' : 'hollow'}"></span><span>${selected.length} selected · ${formatBytes(selectedBytes)} · ${selectedFiles.toLocaleString()} file(s)</span></span>
+          </div>
+          <div class="runtimes-dir"><span class="runtimes-dir-text">Selecting categories only selects them; nothing is deleted until you confirm. Unselected categories and unmanaged files are preserved.</span></div>
+        </div>
+        <div class="runtimes-top-actions">
+          <button type="button" class="btn sm" data-action="cache-select-clearable"${busy ? ' disabled' : ''}>Select clearable</button>
+          <button type="button" class="btn sm ghost" data-action="cache-select-none"${!cacheSelected.length || busy ? ' disabled' : ''}>Clear selection</button>
+          <button type="button" class="btn sm primary" data-action="cache-clear-prompt"${!selected.length || busy ? ' disabled' : ''}>Clear selected…</button>
+        </div>
+      </section>
+      ${
+        cacheConfirm && selected.length
+          ? `<div class="callout cache-confirm" role="note">
+              <div class="callout-body">
+                <span class="callout-icon">${icons.info}</span>
+                <p class="callout-text"><strong>Clear ${selected.length} selected cache category(ies)?</strong> This removes ${selectedFiles.toLocaleString()} file(s) (${formatBytes(selectedBytes)}) from ${esc(selected.map(cat => cat.label).join(', '))} under <code>${esc(inv.cacheDir)}</code>. Unselected categories, ${inv.associationStatus === 'mismatch' ? 'other-build stamps, ' : ''}and unmanaged files stay; existing compatible caches are kept unless selected. This cannot be undone.</p>
+              </div>
+              <div class="callout-actions">
+                <button type="button" class="btn sm" data-action="cache-clear-cancel"${cacheBusy ? ' disabled' : ''}>Cancel</button>
+                <button type="button" class="btn sm primary" data-action="cache-clear-confirm"${cacheBusy ? ' disabled' : ''}>Confirm clear</button>
+              </div>
+            </div>`
+          : ''
+      }
+      <section class="card" aria-label="Cache categories">${categoryRows}</section>
+
+      <section class="runtimes-header-bar">
+        <div class="runtimes-summary">
+          <div class="runtimes-summary-top"><span class="card-title">Warm manifests</span><span class="readiness-pill"><span class="dot ${inv.manifests.some(m => m.state === 'ok') ? 'ok' : 'warn'}"></span><span>${inv.manifests.filter(m => m.state === 'ok').length} valid v2 · ${inv.legacyManifests.length} legacy</span></span></div>
+          <div class="runtimes-dir"><span class="runtimes-dir-text">warm-manifest-v2-&lt;identity&gt;.bin beside pipeline blobs; damaged or missing manifests are rebuilt by the runtime, leftover .tmp files indicate an interrupted write/preparation.</span></div>
+        </div>
+      </section>
+      <section class="card" aria-label="Warm manifests">${manifestHtml}</section>
+
+      <section class="runtimes-header-bar">
+        <div class="runtimes-summary">
+          <div class="runtimes-summary-top"><span class="card-title">Pipeline lists</span></div>
+          <div class="runtimes-dir"><span class="runtimes-dir-text">Derived pipeline creation/quad/drawn lists used for preload and quad variants.</span></div>
+        </div>
+      </section>
+      <section class="card" aria-label="Pipeline lists">${indexHtml}</section>
+
+      ${
+        inv.tempFiles.length
+          ? `<section class="runtimes-header-bar"><div class="runtimes-summary"><div class="runtimes-summary-top"><span class="card-title">Leftover temporary files</span><span class="readiness-pill"><span class="dot warn"></span><span>${inv.tempFiles.length} shown</span></span></div><div class="runtimes-dir"><span class="runtimes-dir-text">Markers of interrupted preparation or cache writes. Re-run Prepare Shaders; clear the owning category only if you want them removed.</span></div></div></section>
+            <section class="card" aria-label="Temporary files"><article class="runtime-row"><div class="runtime-info"><p class="runtime-detail">${inv.tempFiles.map(f => `<code>${esc(f)}</code>`).join('<br>')}</p></div></article></section>`
+          : ''
+      }
+    </div>`
+}
+
+async function refreshCache(rerender = true): Promise<void> {
+  const request = ++cacheRequest
+  cacheBusy = true
+  if (rerender && tab === 'Cache') renderPane()
+  try {
+    const next = await invoke<CacheInventory>('cache_status', { config })
+    if (request !== cacheRequest) return
+    cacheInventory = next
+    cacheError = undefined
+    cacheSelected = cacheSelected.filter(id => next.categories.some(cat => cat.id === id && cat.clearable && cat.exists))
+  } catch (error) {
+    if (request !== cacheRequest) return
+    cacheError = String(error)
+  } finally {
+    if (request === cacheRequest) {
+      cacheBusy = false
+      if (tab === 'Cache') renderPane()
+      updateChrome()
+    }
+  }
+}
+
+/* ============================================================================
+ * Save checkpoints & backups (brief section 09)
+ * ============================================================================ */
+
+function backupKindLabel(kind: string): string {
+  switch (kind) {
+    case 'manual':
+      return 'Manual backup'
+    case 'auto-play':
+      return 'Auto · before Play'
+    case 'auto-build-switch':
+      return 'Auto · build switch'
+    case 'pre-restore':
+      return 'Auto · pre-restore'
+    case 'imported':
+      return 'Imported profile'
+    default:
+      return kind
+  }
+}
+
+function renderSaveBackups(): string {
+  const state = backupState
+  const busy = backupBusy || isBusyProcess() || runtimeBusy
+  const hasLive = Boolean(state?.savesExists && state.currentFiles > 0)
+  const warningHtml = [
+    ...(state?.warnings ?? []),
+    ...(backupError ? [`Last backup action failed: ${backupError}`] : []),
+  ]
+  const checkpoints = state?.checkpoints ?? []
+  const checkpointRows = checkpoints.length
+    ? checkpoints
+        .map(cp => {
+          const confirming = backupConfirm === cp.id
+          return `
+            <article class="runtime-row">
+              <div class="runtime-info">
+                <div class="runtime-title-line">
+                  <span class="dot ${cp.kind === 'imported' ? 'ok' : 'ok'}"></span>
+                  <h2 class="runtime-title">${esc(cp.label)}</h2>
+                  <span class="runtime-tag ${cp.kind === 'imported' ? 'setup-tag-ok' : ''}">${esc(backupKindLabel(cp.kind))}</span>
+                  <span class="runtime-folder-tag">${formatBytes(cp.bytes)} · ${cp.files.toLocaleString()} file(s) · ${cp.slots} slot(s)</span>
+                </div>
+                <p class="runtime-detail">Created ${esc(formatBuildTime(cp.createdAt))}${cp.note ? ` · ${esc(cp.note)}` : ''}${cp.archiveSha256 ? ` · archive SHA-256 ${esc(cp.archiveSha256.slice(0, 16))}…` : ''}</p>
+                <p class="runtime-files-note">id ${esc(cp.id)} · copied from ${esc(cp.dataDir)}</p>
+              </div>
+              <div class="runtime-actions">
+                <button type="button" class="btn sm" data-action="saves-restore-prompt" data-checkpoint-id="${esc(cp.id)}"${busy ? ' disabled' : ''} title="Restore this checkpoint into the live saves folder (current saves are backed up first)">Restore…</button>
+              </div>
+            </article>
+            ${
+              confirming
+                ? `<div class="callout cache-confirm" role="note">
+                    <div class="callout-body">
+                      <span class="callout-icon">${icons.info}</span>
+                      <p class="callout-text"><strong>Restore "${esc(cp.label)}"?</strong> The ${cp.files.toLocaleString()} file(s) in this checkpoint replace the live saves at <code>${esc(state?.savesDir ?? '')}</code>. Current saves are backed up first (a pre-restore checkpoint and a <code>saves-backup-*</code> folder beside the live saves), so the restore is reversible.</p>
+                    </div>
+                    <div class="callout-actions">
+                      <button type="button" class="btn sm" data-action="saves-restore-cancel"${backupBusy ? ' disabled' : ''}>Cancel</button>
+                      <button type="button" class="btn sm primary" data-action="saves-restore-confirm"${backupBusy ? ' disabled' : ''}>Restore now</button>
+                    </div>
+                  </div>`
+                : ''
+            }`
+        })
+        .join('')
+    : `<div class="empty-state">${backupState ? 'No checkpoints yet. Back up now, or let the automatic checkpoint run before your next Play or build switch.' : 'Reading save backups…'}</div>`
+
+  const exportRows = state?.exports.length
+    ? state.exports
+        .map(
+          file => `<article class="runtime-row">
+            <div class="runtime-info">
+              <div class="runtime-title-line">
+                <span class="dot ok"></span>
+                <h2 class="runtime-title" title="${esc(file.path)}">${esc(file.name)}</h2>
+                <span class="runtime-folder-tag">${formatBytes(file.sizeBytes)}</span>
+              </div>
+              <p class="runtime-files-note">${file.modified ? `Exported ${esc(formatBuildTime(file.modified))} · ` : ''}${esc(file.path)}</p>
+            </div>
+          </article>`,
+        )
+        .join('')
+    : ''
+
+  return `
+    <section class="runtimes-header-bar" id="save-backups-section">
+      <div class="runtimes-summary">
+        <div class="runtimes-summary-top">
+          <span class="card-title">Save checkpoints &amp; backups</span>
+          <span class="readiness-pill"><span class="dot ${hasLive ? 'ok' : 'warn'}"></span><span>${state ? (hasLive ? `${state.currentFiles} live file(s) · ${state.currentSlots} slot(s)` : 'No live saves found') : 'Reading…'}</span></span>
+        </div>
+        <div class="runtimes-dir">
+          <span class="runtimes-dir-text" title="${esc(state?.savesDir ?? '')}">${state ? (state.savesDir ? `Live saves: ${esc(state.savesDir)} · ${formatBytes(state.currentBytes)}` : 'Data Directory not set') : ''}</span>
+        </div>
+      </div>
+      <div class="runtimes-top-actions">
+        <input class="input backup-label-input" id="backup-label" data-backup-label="true" placeholder="Label (optional)" value="${esc(backupLabel)}" maxlength="80" aria-label="Checkpoint or export label">
+        <button type="button" class="btn sm primary" data-action="saves-backup-create"${busy || !hasLive ? ' disabled' : ''}>${icons.download}<span>Backup now</span></button>
+        <button type="button" class="btn sm" data-action="saves-export"${busy || !hasLive ? ' disabled' : ''} title="Export live saves as a .zip save-profile archive">Export profile</button>
+        <button type="button" class="btn sm" data-action="saves-import"${busy ? ' disabled' : ''} title="Import a save-profile archive as a new checkpoint">Import profile…</button>
+        <button type="button" class="btn sm" data-action="saves-backup-refresh"${backupBusy ? ' disabled' : ''}>${icons.refresh}<span>Recheck</span></button>
+      </div>
+    </section>
+    ${renderModsCallout(
+      'Saves are never deleted automatically.',
+      'Checkpoints are copied into the launcher profile folder (<code>save-checkpoints</code>), exports into <code>save-profiles</code>. An automatic checkpoint is taken before Play and before a build switch (skipped when the save tree is unchanged); restores always back up current saves first. Originals are never modified by a backup.',
+    )}
+    ${warningHtml.length ? `<div class="callout cache-warnings" role="note"><div class="callout-body"><span class="callout-icon">${icons.info}</span><div class="callout-text"><ul class="cache-warn-list">${warningHtml.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div></div></div>` : ''}
+    <section class="card" aria-label="Save checkpoints">${checkpointRows}</section>
+    ${
+      exportRows
+        ? `<section class="runtimes-header-bar"><div class="runtimes-summary"><div class="runtimes-summary-top"><span class="card-title">Exported save profiles</span></div><div class="runtimes-dir"><span class="runtimes-dir-text">${esc(state?.exportsDir ?? '')}</span></div></div></section><section class="card" aria-label="Save profile exports">${exportRows}</section>`
+        : ''
+    }`
+}
+
+async function refreshBackupState(rerender = true): Promise<void> {
+  const request = ++backupRequest
+  try {
+    const next = await invoke<SaveState>('save_checkpoints_state', { config })
+    if (request !== backupRequest) return
+    backupState = next
+    backupError = undefined
+  } catch (error) {
+    if (request !== backupRequest) return
+    backupError = String(error)
+  }
+  if (rerender && tab === 'Setup') renderPane()
 }
 
 /* ============================================================================
@@ -3264,6 +3671,9 @@ function renderPane(): void {
     case 'Runtimes':
       pane.innerHTML = renderRuntimes()
       drawRuntimeProgress()
+      break
+    case 'Cache':
+      pane.innerHTML = renderCache()
       break
     case 'Mods':
       pane.innerHTML = renderMods()
@@ -4300,6 +4710,7 @@ function renderSetup(): string {
       <section class="card" aria-label="PC checks">${list}</section>
       ${renderVodkaMigration()}
       ${renderSaves()}
+      ${renderSaveBackups()}
       ${renderAboutCard()}
     </div>`
 }
@@ -4313,8 +4724,15 @@ function selectTab(next: Tab, focus = false): void {
     if (canvas) canvas.scrollTop = 0
     if (tab === 'Settings' || tab === 'Play') void refreshSettings()
     if (tab === 'Runtimes' && !runtimeBusy) void refreshRuntimes()
-    if (tab === 'Builds' && !buildsBusy) void refreshBuilds()
-    if (tab === 'Setup') void refreshSetup()
+    if (tab === 'Builds') {
+      if (!buildsBusy) void refreshBuilds()
+      void refreshBuildSnapshots(false)
+    }
+    if (tab === 'Cache' && !cacheBusy) void refreshCache()
+    if (tab === 'Setup') {
+      void refreshSetup()
+      void refreshBackupState(false)
+    }
     if (tab === 'Mods') {
       modReplace = undefined
       void refreshMods()
@@ -4404,6 +4822,51 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       }
       break
     }
+    case 'builds-snapshot-save': {
+      const id = triggerBtn?.dataset.buildId ?? ''
+      if (!id || buildsBusy || isBusyProcess() || runtimeBusy) break
+      buildsBusy = true
+      buildsError = undefined
+      if (tab === 'Builds') renderPane()
+      try {
+        const info = await invoke<BuildSnapshotInfo>('capture_build_snapshot', { config, buildId: id })
+        buildSnapshots = { ...buildSnapshots, [info.buildId]: info }
+        setNotice(`Saved configuration snapshot for ${info.buildName} (${info.settingsCount} settings.ini override(s)).`)
+      } catch (error) {
+        buildsError = String(error)
+        setNotice(error, true)
+      } finally {
+        buildsBusy = false
+        if (tab === 'Builds') renderPane()
+        updateChrome()
+      }
+      break
+    }
+    case 'builds-snapshot-restore': {
+      const id = triggerBtn?.dataset.buildId ?? ''
+      if (!id || buildsBusy || isBusyProcess() || runtimeBusy) break
+      buildsBusy = true
+      buildsError = undefined
+      if (tab === 'Builds') renderPane()
+      try {
+        const outcome = await invoke<RestoreSnapshotOutcome>('restore_build_snapshot', { config, buildId: id })
+        config = outcome.config
+        if (outcome.settingsWritten) values = outcome.settings
+        else void refreshSettings()
+        const lines = [`Restored configuration snapshot for ${outcome.buildName}.`]
+        if (outcome.warnings.length) lines.push(...outcome.warnings)
+        setNotice(lines.join('\n'), !outcome.settingsWritten && outcome.warnings.some(w => w.includes('was not restored')))
+        await refreshReady()
+      } catch (error) {
+        buildsError = String(error)
+        setNotice(error, true)
+      } finally {
+        buildsBusy = false
+        if (tab === 'Builds') renderPane()
+        else updateChrome()
+      }
+      break
+    }
     case 'builds-forget': {
       const id = triggerBtn?.dataset.buildId ?? ''
       if (!id || buildsBusy || isBusyProcess() || runtimeBusy) break
@@ -4419,6 +4882,183 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
         buildsBusy = false
         if (tab === 'Builds') renderPane()
         else if (tab === 'Play') updateFactsBar()
+        updateChrome()
+      }
+      break
+    }
+    case 'cache-refresh':
+      await refreshCache()
+      break
+    case 'cache-select-clearable':
+      if (!cacheInventory) break
+      cacheSelected = cacheInventory.categories.filter(cat => cat.clearable && cat.exists).map(cat => cat.id)
+      cacheConfirm = false
+      if (tab === 'Cache') renderPane()
+      break
+    case 'cache-select-none':
+      cacheSelected = []
+      cacheConfirm = false
+      if (tab === 'Cache') renderPane()
+      break
+    case 'cache-clear-prompt':
+      if (!cacheSelected.length || cacheBusy) break
+      cacheConfirm = true
+      if (tab === 'Cache') renderPane()
+      break
+    case 'cache-clear-cancel':
+      cacheConfirm = false
+      if (tab === 'Cache') renderPane()
+      break
+    case 'cache-clear-confirm': {
+      if (!cacheSelected.length || cacheBusy) break
+      cacheBusy = true
+      cacheConfirm = false
+      updateChrome()
+      if (tab === 'Cache') renderPane()
+      try {
+        const outcome = await invoke<ClearCacheOutcome>('clear_cache', {
+          config,
+          request: { categories: cacheSelected, confirm: true },
+        })
+        cacheInventory = outcome.inventory
+        cacheError = undefined
+        const labels = outcome.cleared.map(item => item.label).join(', ')
+        cacheSelected = []
+        const errors = outcome.cleared.flatMap(item => item.errors)
+        const message = `Cleared ${labels || 'cache'}: freed ${formatBytes(outcome.freedBytes)} (${outcome.filesRemoved} file(s)).`
+        setNotice(errors.length ? `${message}\nSome files could not be removed:\n${errors.join('\n')}` : message, errors.length > 0)
+      } catch (error) {
+        cacheError = String(error)
+        setNotice(error, true)
+      } finally {
+        cacheBusy = false
+        if (tab === 'Cache') renderPane()
+        updateChrome()
+      }
+      break
+    }
+    case 'cache-open-folder':
+      try {
+        await invoke<void>('open_cache_folder', { config })
+      } catch (error) {
+        setNotice(error, true)
+      }
+      break
+    case 'cache-copy-dir':
+      if (cacheInventory?.cacheDir) {
+        await navigator.clipboard.writeText(cacheInventory.cacheDir)
+        setNotice('Copied shader cache directory path.')
+      }
+      break
+    case 'saves-backup-refresh':
+      await refreshBackupState()
+      break
+    case 'saves-backup-create': {
+      if (backupBusy || isBusyProcess() || runtimeBusy) break
+      backupBusy = true
+      backupError = undefined
+      updateChrome()
+      if (tab === 'Setup') renderPane()
+      try {
+        const outcome = await invoke<CheckpointOutcome>('create_save_checkpoint', {
+          config,
+          label: backupLabel.trim() || null,
+        })
+        backupState = outcome.state
+        backupLabel = ''
+        setNotice(`Saved checkpoint "${outcome.checkpoint.label}" (${outcome.checkpoint.files} file(s), ${formatBytes(outcome.checkpoint.bytes)}).`)
+      } catch (error) {
+        backupError = String(error)
+        setNotice(error, true)
+      } finally {
+        backupBusy = false
+        if (tab === 'Setup') renderPane()
+        updateChrome()
+      }
+      break
+    }
+    case 'saves-export': {
+      if (backupBusy || isBusyProcess() || runtimeBusy) break
+      backupBusy = true
+      backupError = undefined
+      updateChrome()
+      if (tab === 'Setup') renderPane()
+      try {
+        const outcome = await invoke<ExportSaveOutcome>('export_save_profile', {
+          config,
+          label: backupLabel.trim() || null,
+        })
+        backupState = outcome.state
+        setNotice(`Exported ${outcome.files} file(s) (${formatBytes(outcome.bytes)}) to ${outcome.path}. SHA-256 ${outcome.sha256}`)
+      } catch (error) {
+        backupError = String(error)
+        setNotice(error, true)
+      } finally {
+        backupBusy = false
+        if (tab === 'Setup') renderPane()
+        updateChrome()
+      }
+      break
+    }
+    case 'saves-import': {
+      if (backupBusy || isBusyProcess() || runtimeBusy) break
+      const chosen = await open({
+        title: 'Import a Sub-Box save profile (.zip)',
+        multiple: false,
+        filters: [{ name: 'Save profile ZIP', extensions: ['zip'] }],
+      })
+      if (typeof chosen !== 'string') break
+      backupBusy = true
+      backupError = undefined
+      updateChrome()
+      if (tab === 'Setup') renderPane()
+      try {
+        const outcome = await invoke<ImportSaveOutcome>('import_save_profile', { config, source: chosen })
+        backupState = outcome.state
+        setNotice(`Imported save profile as checkpoint "${outcome.checkpoint.label}" (${outcome.checkpoint.files} file(s), ${formatBytes(outcome.checkpoint.bytes)}). It is not applied until you Restore it; current saves are backed up first.`)
+      } catch (error) {
+        backupError = String(error)
+        setNotice(error, true)
+      } finally {
+        backupBusy = false
+        if (tab === 'Setup') renderPane()
+        updateChrome()
+      }
+      break
+    }
+    case 'saves-restore-prompt':
+      backupConfirm = triggerBtn?.dataset.checkpointId ?? null
+      if (tab === 'Setup') renderPane()
+      break
+    case 'saves-restore-cancel':
+      backupConfirm = null
+      if (tab === 'Setup') renderPane()
+      break
+    case 'saves-restore-confirm': {
+      const id = backupConfirm
+      if (!id || backupBusy) break
+      if (isBusyProcess() || runtimeBusy) {
+        setNotice('Stop the game before restoring saves.', true)
+        break
+      }
+      backupBusy = true
+      backupError = undefined
+      updateChrome()
+      if (tab === 'Setup') renderPane()
+      try {
+        const outcome = await invoke<RestoreSaveOutcome>('restore_save_checkpoint', { config, id })
+        backupState = outcome.state
+        backupConfirm = null
+        const safety = outcome.preRestoreCheckpointId
+          ? ` Current saves were backed up as checkpoint ${outcome.preRestoreCheckpointId}${outcome.previousSavesBackup ? ` and moved to ${outcome.previousSavesBackup}` : ''}.`
+          : ''
+        setNotice(`Restored "${outcome.label}" (${outcome.files} file(s), ${formatBytes(outcome.bytes)}).${safety}`)
+      } catch (error) {
+        backupError = String(error)
+        setNotice(error, true)
+      } finally {
+        backupBusy = false
+        if (tab === 'Setup') renderPane()
         updateChrome()
       }
       break
@@ -5112,12 +5752,25 @@ function wireEvents(): void {
       }
     } else if (target.dataset.presetSetting && presetDraft) {
       presetDraft.settings[target.dataset.presetSetting] = target.value
+    } else if (target.dataset.cacheToggle) {
+      const id = target.dataset.cacheToggle
+      if ((target as HTMLInputElement).checked) {
+        if (!cacheSelected.includes(id)) cacheSelected = [...cacheSelected, id]
+      } else {
+        cacheSelected = cacheSelected.filter(value => value !== id)
+      }
+      cacheConfirm = false
+      if (tab === 'Cache') renderPane()
     }
   })
 
   app.addEventListener('input', event => {
     const target = event.target as HTMLInputElement
 
+    if (target.dataset.backupLabel) {
+      backupLabel = target.value
+      return
+    }
     if (target.id === 'setting-search') {
       if (!search.trim()) untestedOpen = !!el<HTMLDetailsElement>('advanced-disclosure')?.open
       search = target.value
@@ -5510,8 +6163,9 @@ async function main(): Promise<void> {
   await Promise.all([
     listen<ProcessStatus>('process-status', ({ payload }) => {
       const wasActive = !!process?.active
+      const previousKind = process?.kind
       process = payload
-      if (process.active && !wasActive) resetLiveMetrics(process.kind)
+      if (process.active && (!wasActive || process.kind !== previousKind)) resetLiveMetrics(process.kind)
       if (!process.active) {
         stopping = false
         telemetry.startedAt = null
@@ -5531,6 +6185,8 @@ async function main(): Promise<void> {
           }
           if (tab === 'Play') updateFactsBar()
         }
+        if (tab === 'Cache') void refreshCache(false)
+        if (tab === 'Setup') void refreshBackupState(false)
       }
       updateChrome()
     }),
@@ -5582,6 +6238,8 @@ async function main(): Promise<void> {
 
   void refreshReady()
   void refreshBuilds(false)
+  void refreshBuildSnapshots(false)
+  void refreshBackupState(false)
   void refreshSettings()
   void refreshBindings()
   if (config.paths.larpExe) {

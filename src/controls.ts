@@ -177,6 +177,12 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'prepareShadersBeforePlay',
+    label: 'Prepare Shaders before Play',
+    description: 'Runs the existing Prepare Shaders preparation before Play and only starts the game if preparation succeeds; if it fails or is canceled the game is not started and the failure is reported. Fresh profiles default On; existing profiles keep manual preparation (Off) until enabled here.',
+    control: 'toggle',
+  },
+  {
     key: 'weatherFix',
     label: 'Dynamic Weather Fix (Experimental)',
     description: 'Fixes stuck weather locks, seasonal schedule progression, and day-0 forecast wraparound (ported from sov87/larp-weather-fix). Off by default.',
@@ -449,7 +455,7 @@ export const upscalingTabFields: string[] = [
 ]
 
 /** Game & everyday paths tab (launch preference + core user directories). */
-export const gameTabLaunchFields: string[] = ['skipIntro', 'weatherFix', 'rainFix']
+export const gameTabLaunchFields: string[] = ['skipIntro', 'prepareShadersBeforePlay', 'weatherFix', 'rainFix']
 export const gameTabPathKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'bindings']
 
 /** Advanced tuning fields moved cleanly out of everyday tabs. */

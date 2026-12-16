@@ -44,6 +44,45 @@ impl Kind {
     }
 }
 
+/// Result of deciding what the launch thread does after one step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepOutcome {
+    /// Start the next preparation step.
+    Continue,
+    /// The requested task completed.
+    TaskFinished,
+    StopCancelled,
+    /// Preparation or the task failed; following steps (such as Play after a
+    /// failed preparation) are not started.
+    StopPreparationFailed,
+}
+
+/// Launch sequence for a requested operation. Play runs Prepare Shaders
+/// first when `prepare_shaders_before_play` is enabled for this profile, and
+/// only starts the game if that preparation succeeds.
+pub fn launch_steps(kind: Kind, launch: &config::LaunchOptions) -> Vec<Kind> {
+    if kind == Kind::Play && launch.prepare_shaders_before_play {
+        vec![Kind::Shaders, Kind::Play]
+    } else {
+        vec![kind]
+    }
+}
+
+/// Pure step decision used by the launch thread.
+pub fn next_step(steps: &[Kind], current: usize, success: bool, cancelled: bool) -> StepOutcome {
+    if cancelled {
+        return StepOutcome::StopCancelled;
+    }
+    if !success {
+        return StepOutcome::StopPreparationFailed;
+    }
+    if current + 1 < steps.len() {
+        StepOutcome::Continue
+    } else {
+        StepOutcome::TaskFinished
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Status {
@@ -710,7 +749,9 @@ impl Runner {
         ensure!(active.kind.is_none(), "An operation is already running");
         config.validate()?;
         let root = runtime_dir(&config.paths.larp_exe)?;
-        let first = prepare_command(&config, &root, kind)?;
+        let steps = launch_steps(kind, &config.launch);
+        let first_kind = steps[0];
+        let first = prepare_command(&config, &root, first_kind)?;
         if kind == Kind::Play {
             settings::save(&config.paths.data_dir, &changes)?;
         }
@@ -720,11 +761,16 @@ impl Runner {
             .create(true)
             .append(true)
             .open(logs.join("launcher.log"))?;
+        let initial_message = if kind == Kind::Play && first_kind == Kind::Shaders {
+            "Preparing shaders before Play".to_owned()
+        } else {
+            format!("Starting {}", first_kind.label())
+        };
         let mut output = Output {
             app,
             log,
             status: Status {
-                kind,
+                kind: first_kind,
                 active: true,
                 message: String::new(),
                 done: None,
@@ -733,53 +779,143 @@ impl Runner {
             },
         };
         *active = Active {
-            kind: Some(kind),
+            kind: Some(first_kind),
             child: None,
             cancelled: false,
         };
         drop(active);
         let runner = self.clone();
         let base_dir = base.to_owned();
-        output.message(format!("Starting {}", kind.label()));
+        output.message(initial_message);
         thread::spawn(move || {
             output.note(format!(
                 "{} • {}",
                 kind.label(),
                 config.paths.larp_exe.display()
             ));
-            let result = runner.run(first, &config, &root, &mut output);
-            let mut active = runner.active.lock().unwrap();
-            output.status.active = false;
-            let message = if active.cancelled {
-                if kind == Kind::Play {
-                    "Game stopped".into()
+            // Stamp the cache directory with the active runtime identity and
+            // take an automatic save checkpoint before a real Play launch.
+            if matches!(kind, Kind::Play | Kind::Shaders)
+                && let Err(error) = crate::cache::stamp_runtime_association(&base_dir, &config)
+            {
+                eprintln!("launcher: could not stamp cache association: {error:#}");
+            }
+            if kind == Kind::Play
+                && let Err(error) = crate::saves::auto_checkpoint(
+                    &base_dir,
+                    &config.paths.data_dir,
+                    "auto-play",
+                    "Before Play",
+                )
+            {
+                eprintln!("launcher: automatic save checkpoint before Play failed: {error:#}");
+            }
+            let auto_prep = steps.len() > 1;
+            let mut index = 0usize;
+            let mut failed = false;
+            let message: Option<String>;
+            let mut pending_first = Some(first);
+            loop {
+                let step = steps[index];
+                let command = if let Some(command) = pending_first.take() {
+                    command
                 } else {
-                    "Operation canceled".into()
-                }
-            } else {
-                match result {
-                    Ok(report) if report.exit.success() && report.compatibility_mode => {
-                        "Shader translation finished in compatibility mode".into()
-                    }
-                    Ok(report) if report.exit.success() => format!("{} finished", kind.label()),
-                    Ok(report) if kind == Kind::Profile && report.exit.code() == Some(3) => {
-                        "NVIDIA shader profile needs no changes".into()
-                    }
-                    Ok(report) => {
-                        output.status.failed = true;
-                        if kind == Kind::Profile && report.exit.code() == Some(2) {
-                            "NVIDIA shader profile requires administrator rights".into()
-                        } else {
-                            diagnose_exit(kind, &report, &root, &config.paths.data_dir)
+                    match prepare_command(&config, &root, step) {
+                        Ok(command) => command,
+                        Err(error) => {
+                            failed = true;
+                            output.status.failed = true;
+                            message = Some(if auto_prep && index + 1 < steps.len() {
+                                format!("Shader preparation failed before Play — the game was not started. {error:#}")
+                            } else {
+                                format!("{error:#}")
+                            });
+                            break;
                         }
                     }
-                    Err(error) => {
+                };
+                let result = runner.run(command, &config, &root, &mut output);
+                let cancelled = runner.active.lock().unwrap().cancelled;
+                let success = match &result {
+                    Ok(report) => {
+                        report.exit.success()
+                            || (step == Kind::Profile && report.exit.code() == Some(3))
+                    }
+                    Err(_) => false,
+                };
+                match next_step(&steps, index, success, cancelled) {
+                    StepOutcome::Continue => {
+                        index += 1;
+                        let next = steps[index];
+                        {
+                            let mut active = runner.active.lock().unwrap();
+                            active.kind = Some(next);
+                        }
+                        output.status = Status {
+                            kind: next,
+                            active: true,
+                            message: String::new(),
+                            done: None,
+                            total: None,
+                            failed: false,
+                        };
+                        output.note("Shader preparation complete — starting the game");
+                        output.message(format!("Starting {}", next.label()));
+                    }
+                    StepOutcome::StopCancelled => {
+                        message = Some(if auto_prep && index + 1 < steps.len() {
+                            "Shader preparation canceled before Play — game not started".into()
+                        } else if kind == Kind::Play {
+                            "Game stopped".into()
+                        } else {
+                            "Operation canceled".into()
+                        });
+                        break;
+                    }
+                    StepOutcome::StopPreparationFailed => {
                         output.status.failed = true;
-                        format!("{error:#}")
+                        failed = true;
+                        let detail = match result {
+                            Ok(report) => {
+                                if step == Kind::Profile && report.exit.code() == Some(2) {
+                                    "NVIDIA shader profile requires administrator rights".into()
+                                } else {
+                                    diagnose_exit(step, &report, &root, &config.paths.data_dir)
+                                }
+                            }
+                            Err(error) => format!("{error:#}"),
+                        };
+                        message = Some(if auto_prep && index + 1 < steps.len() {
+                            format!("Shader preparation failed before Play — the game was not started. {detail}")
+                        } else {
+                            detail
+                        });
+                        break;
+                    }
+                    StepOutcome::TaskFinished => {
+                        message = Some(match result {
+                            Ok(report) if report.compatibility_mode => {
+                                "Shader translation finished in compatibility mode".to_owned()
+                            }
+                            Ok(report) if step == Kind::Profile && report.exit.code() == Some(3) => {
+                                "NVIDIA shader profile needs no changes".to_owned()
+                            }
+                            Ok(_) => format!("{} finished", step.label()),
+                            Err(error) => {
+                                failed = true;
+                                output.status.failed = true;
+                                format!("{error:#}")
+                            }
+                        });
+                        break;
                     }
                 }
-            };
-            if let Err(error) = crate::session::write(&base_dir, kind.key(), &message, output.status.failed) {
+            }
+            let message = message.unwrap_or_else(|| "Operation ended".to_owned());
+            let mut active = runner.active.lock().unwrap();
+            output.status.active = false;
+            output.status.failed = failed;
+            if let Err(error) = crate::session::write(&base_dir, kind.key(), &message, failed) {
                 eprintln!("launcher: could not save the last session record: {error:#}");
             }
             output.note(&message);
@@ -1264,6 +1400,62 @@ mod tests {
             env[std::ffi::OsStr::new("LARP_DLSS_INT8_DIR")],
             Some(runtime.as_os_str())
         );
+    }
+
+    #[test]
+    fn launch_steps_gate_automatic_shader_preparation_before_play() {
+        let mut launch = config::LaunchOptions::default();
+        assert!(launch.prepare_shaders_before_play, "fresh default is ON");
+        assert_eq!(launch_steps(Kind::Play, &launch), vec![Kind::Shaders, Kind::Play]);
+
+        launch.prepare_shaders_before_play = false;
+        assert_eq!(launch_steps(Kind::Play, &launch), vec![Kind::Play]);
+        assert_eq!(launch_steps(Kind::Shaders, &launch), vec![Kind::Shaders]);
+        assert_eq!(launch_steps(Kind::Profile, &launch), vec![Kind::Profile]);
+
+        // Enabled flag never attaches preparation to standalone Prepare Shaders or NV profile.
+        launch.prepare_shaders_before_play = true;
+        assert_eq!(launch_steps(Kind::Shaders, &launch), vec![Kind::Shaders]);
+        assert_eq!(launch_steps(Kind::Profile, &launch), vec![Kind::Profile]);
+    }
+
+    #[test]
+    fn next_step_continues_only_after_success_and_stops_on_cancel_or_failure() {
+        let steps = [Kind::Shaders, Kind::Play];
+        assert_eq!(next_step(&steps, 0, true, false), StepOutcome::Continue);
+        assert_eq!(next_step(&steps, 0, false, false), StepOutcome::StopPreparationFailed);
+        assert_eq!(next_step(&steps, 0, true, true), StepOutcome::StopCancelled);
+        assert_eq!(next_step(&steps, 0, false, true), StepOutcome::StopCancelled);
+        assert_eq!(next_step(&steps, 1, true, false), StepOutcome::TaskFinished);
+        assert_eq!(next_step(&steps, 1, false, false), StepOutcome::StopPreparationFailed);
+        // Single-step operations (manual Play/Shaders/Profile) never continue.
+        assert_eq!(next_step(&[Kind::Play], 0, true, false), StepOutcome::TaskFinished);
+        assert_eq!(next_step(&[Kind::Play], 0, false, false), StepOutcome::StopPreparationFailed);
+        assert_eq!(next_step(&[Kind::Shaders], 0, true, false), StepOutcome::TaskFinished);
+    }
+
+    #[test]
+    fn legacy_config_without_prepare_shaders_field_keeps_manual_play() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        // A profile saved before the field existed must keep previous behaviour (manual preparation).
+        let legacy = r#"{"paths":{},"launch":{"console":"series-s","workersReviewed":true},"theme":{"preset":"subbox","colors":{}}}"#;
+        fs::write(dir.join("launcher-config.json"), legacy).unwrap();
+        let loaded = Config::load(dir).unwrap();
+        assert!(!loaded.launch.prepare_shaders_before_play);
+        assert_eq!(fs::read_to_string(dir.join("launcher-config.json")).unwrap(), legacy, "legacy file is not rewritten just for the new field");
+
+        // An explicit stored value (even true/false) is honoured.
+        let explicit = r#"{"paths":{},"launch":{"console":"series-s","workersReviewed":true,"prepareShadersBeforePlay":true},"theme":{"preset":"subbox","colors":{}}}"#;
+        fs::write(dir.join("launcher-config.json"), explicit).unwrap();
+        assert!(Config::load(dir).unwrap().launch.prepare_shaders_before_play);
+        let explicit_false = r#"{"paths":{},"launch":{"console":"series-s","workersReviewed":true,"prepareShadersBeforePlay":false},"theme":{"preset":"subbox","colors":{}}}"#;
+        fs::write(dir.join("launcher-config.json"), explicit_false).unwrap();
+        assert!(!Config::load(dir).unwrap().launch.prepare_shaders_before_play);
+
+        // Fresh defaults are ON.
+        assert!(config::LaunchOptions::default().prepare_shaders_before_play);
+        assert!(Config::initial(dir).launch.prepare_shaders_before_play);
     }
 
     #[test]
