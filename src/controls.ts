@@ -461,6 +461,7 @@ export const gameTabPathKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir'
 /** Advanced tuning fields moved cleanly out of everyday tabs. */
 export const advancedEngineFields: string[] = [
   'rain_fix',
+  'panel_scale',
   'asyncCompute',
   'lazyPipelines',
   'subrenderWorkers',
