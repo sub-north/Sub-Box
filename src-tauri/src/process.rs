@@ -359,6 +359,8 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_NO_TEARING",
     "LARP_VSYNC",
     "LARP_ASYNC_COMPUTE",
+    "LARP_HEAP_DIRECT",
+    "LARP_OBJECT_DIRECT",
     "LARP_WEATHER_FIX",
     "LARP_RAIN_FIX",
     "LARP_DS_TRIGGERS",
@@ -614,6 +616,14 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     }
     if !launch.async_compute {
         child.env("LARP_ASYNC_COMPUTE", "0");
+    }
+    // Direct GPU upload-heap paths are on by default in the runtime, so only
+    // an explicit Off sends 0; On leaves the runtime default intact.
+    if !launch.heap_direct {
+        child.env("LARP_HEAP_DIRECT", "0");
+    }
+    if !launch.object_direct {
+        child.env("LARP_OBJECT_DIRECT", "0");
     }
     if launch.async_compute && launch.subrender_workers > 5 {
         // Never silent: the engine log says it too (`subrender.rs`).
@@ -1680,7 +1690,13 @@ mod tests {
         assert_eq!(defaults.texture_policy, None);
         assert_eq!(defaults.mip_bias_value(), "stable");
         assert_eq!(defaults.rain_barriers, None);
-        for key in ["LARP_TEXTURE_POLICY", "LARP_QUAD_PREWARM", "LARP_RAIN_BARRIERS"] {
+        for key in [
+            "LARP_TEXTURE_POLICY",
+            "LARP_QUAD_PREWARM",
+            "LARP_RAIN_BARRIERS",
+            "LARP_HEAP_DIRECT",
+            "LARP_OBJECT_DIRECT",
+        ] {
             assert!(is_managed_larp_env(key));
         }
     }
@@ -1725,6 +1741,22 @@ mod tests {
             assert_eq!(
                 vars[OsStr::new("LARP_QUAD_PREWARM")],
                 Some(OsStr::new(if enabled { "1" } else { "0" }))
+            );
+        }
+        for (heap, object) in [(true, true), (false, true), (true, false), (false, false)] {
+            cfg.launch.heap_direct = heap;
+            cfg.launch.object_direct = object;
+            let child = prepare_command(&cfg, root, Kind::Play).unwrap();
+            let vars: std::collections::HashMap<_, _> = child.get_envs().collect();
+            assert_eq!(
+                vars.get(OsStr::new("LARP_HEAP_DIRECT")).copied().flatten(),
+                if heap { None } else { Some(OsStr::new("0")) }
+            );
+            assert_eq!(
+                vars.get(OsStr::new("LARP_OBJECT_DIRECT"))
+                    .copied()
+                    .flatten(),
+                if object { None } else { Some(OsStr::new("0")) }
             );
         }
     }

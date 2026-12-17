@@ -88,6 +88,11 @@ const LINKS_NR: &[ComponentLink] = &[ComponentLink {
 }];
 const LINKS_LATEWARP: &[ComponentLink] = &[
     ComponentLink {
+        key: "latewarp-release",
+        label: "Pinned 310.7 release",
+        url: "https://github.com/skuza-oss/vodka-runtimes/releases/tag/latewarp-310.7",
+    },
+    ComponentLink {
         key: "nvidia-reflex2",
         label: "NVIDIA Reflex 2 guide",
         url: "https://www.nvidia.com/en-us/geforce/news/reflex-2-the-finals-pc-latency-optimization-guide/",
@@ -450,6 +455,20 @@ const PACKAGES: &[Package] = &[
             "ae31d1d40ad47c017e7a61c94b40ee828475ebc544bf4a84711c70b7fa46db7c",
         )],
     },
+    Package {
+        id: LATEWARP_ID,
+        title: "NVIDIA Reflex 2 Frame Warp 310.7",
+        detail: "Reduces camera input latency on RTX cards (optional).",
+        folder: "dlss",
+        source: Source::Files {
+            base: "https://github.com/skuza-oss/vodka-runtimes/releases/download/latewarp-310.7",
+        },
+        members: &[Member::new(
+            "nvngx_latewarp.dll",
+            "nvngx_latewarp.dll",
+            "4cd075c1602458f731480db39c8c84965fb15c36e77c5ecc3304a6c199a893d2",
+        )],
+    },
 ];
 
 struct Meta {
@@ -544,11 +563,11 @@ fn meta_for(id: &str) -> Meta {
         LATEWARP_ID => Meta {
             optional: true,
             licence: "NVIDIA proprietary — not redistributable",
-            redistribution: "Manual only — cannot bundle or download",
+            redistribution: "On-demand from pinned third-party mirror only; never bundled in repos/builds",
             links: LINKS_LATEWARP,
-            note: Some("Bring your own: place nvngx_latewarp.dll in dlss\\ or streamline\\, or let the NVIDIA driver provide it via NGX. Frame Warp stays off until enabled in runtime settings."),
+            note: Some("Optional/experimental Reflex 2 Frame Warp runtime, pinned to 310.7 per upstream Tequila 0.3.0. Install on demand from the pinned third-party mirror, or keep using a manual copy: place nvngx_latewarp.dll in dlss\\ or streamline\\ (or let the NVIDIA driver provide it via NGX); manual drop-in/import still works. Frame Warp stays off until enabled in runtime settings."),
             location: Some("dlss\\ or streamline\\"),
-            ..meta_base("framegen", "manual")
+            ..meta_base("framegen", "download")
         },
         SHADER_PACK_ID => Meta {
             licence: "Local build output (Subzki/VODKA GPL-3.0-or-later shaders)",
@@ -825,32 +844,46 @@ fn detect_latewarp(root: &Path) -> Option<PathBuf> {
 }
 
 fn latewarp_status(root: Option<&Path>) -> Status {
+    let package = lookup(LATEWARP_ID).expect("latewarp package");
     let meta = meta_for(LATEWARP_ID);
     let mut status = base_status(
-        &Package {
-            id: LATEWARP_ID,
-            title: "NVIDIA Reflex 2 Frame Warp (Manual only)",
-            detail: "Optional nvngx_latewarp.dll used by the experimental Frame Warp setting. NVIDIA does not allow redistribution, so Sub-Box never ships, downloads or copies it. Subzki only looks for a copy you already have: dlss\\, streamline\\, environment overrides (LARP_LATEWARP_PATH / LARP_DLSS_PATH / LARP_STREAMLINE_DIR), or NVIDIA's NGX latewarp models folder.",
-            folder: "dlss",
-            source: Source::Files { base: "" },
-            members: &[],
-        },
+        package,
         &meta,
-        "dlss",
+        package.folder,
         meta.location.unwrap_or("dlss\\").to_owned(),
-        root.map(|root| root.join("dlss").to_string_lossy().into_owned())
+        root.map(|root| root.join(package.folder).to_string_lossy().into_owned())
             .unwrap_or_default(),
     );
-    if let Some(root) = root
-        && let Some(found) = detect_latewarp(root)
-    {
-        status.status = State::Detected;
-        if let Some(path) = found.parent() {
-            status.path = path.to_string_lossy().into_owned();
+    if let Some(root) = root {
+        let installed = root.join(package.folder).join(LATEWARP_NAME);
+        if installed.is_file() {
+            let actual = File::open(&installed).ok().and_then(|file| hash(file).ok());
+            status.found_sha256 = actual.clone();
+            status.found_path = Some(installed.to_string_lossy().into_owned());
+            if let Some(path) = installed.parent() {
+                status.path = path.to_string_lossy().into_owned();
+            }
+            if actual.as_deref().is_some_and(|actual| {
+                actual.eq_ignore_ascii_case(package.members[0].sha256)
+            }) {
+                status.status = State::Verified;
+            } else {
+                status.status = State::Installed;
+                status.mismatched.push(LATEWARP_NAME.to_owned());
+            }
+            return status;
         }
-        status.found_sha256 = File::open(&found).ok().and_then(|file| hash(file).ok());
-        status.found_path = Some(found.to_string_lossy().into_owned());
+        if let Some(found) = detect_latewarp(root) {
+            status.status = State::Detected;
+            if let Some(path) = found.parent() {
+                status.path = path.to_string_lossy().into_owned();
+            }
+            status.found_sha256 = File::open(&found).ok().and_then(|file| hash(file).ok());
+            status.found_path = Some(found.to_string_lossy().into_owned());
+            return status;
+        }
     }
+    status.missing.push(LATEWARP_NAME.to_owned());
     status
 }
 
@@ -949,6 +982,7 @@ pub fn shader_pack_dir(root: &Path, override_dir: Option<&Path>) -> PathBuf {
 pub fn list(root: Option<&Path>, shader_replace: Option<&Path>) -> Vec<Status> {
     let mut items: Vec<Status> = PACKAGES
         .iter()
+        .filter(|package| package.id != LATEWARP_ID)
         .map(|package| match root {
             Some(root) => status(root, package),
             None => missing_status(package),
@@ -2050,11 +2084,40 @@ mod tests {
         for id in ["dlss-nr", "dlss-latewarp", "shader-pack", "bcpack"] {
             assert!(ids.contains(&id), "{id}");
         }
+        let package = lookup(LATEWARP_ID).unwrap();
+        assert_eq!(package.title, "NVIDIA Reflex 2 Frame Warp 310.7");
+        assert_eq!(package.folder, "dlss");
+        assert_eq!(package.members.len(), 1);
+        let member = &package.members[0];
+        assert_eq!(member.name, "nvngx_latewarp.dll");
+        assert_eq!(member.in_archive, "nvngx_latewarp.dll");
+        assert_eq!(
+            member.sha256,
+            "4cd075c1602458f731480db39c8c84965fb15c36e77c5ecc3304a6c199a893d2"
+        );
+        assert!(matches!(
+            package.source,
+            Source::Files { base }
+                if base == "https://github.com/skuza-oss/vodka-runtimes/releases/download/latewarp-310.7"
+        ));
         let latewarp = items.iter().find(|item| item.id == "dlss-latewarp").unwrap();
-        assert_eq!(latewarp.action, "manual");
+        assert_eq!(latewarp.action, "download");
         assert!(latewarp.optional);
-        assert_eq!(latewarp.links.len(), 3);
+        assert_eq!(latewarp.links.len(), 4);
+        assert!(latewarp.links.iter().any(|link| {
+            link.key == "latewarp-release"
+                && link.url == "https://github.com/skuza-oss/vodka-runtimes/releases/tag/latewarp-310.7"
+        }));
         assert!(latewarp.licence.contains("not redistributable"));
+        assert!(latewarp.redistribution.contains("On-demand"));
+        assert!(latewarp.redistribution.contains("never bundled"));
+        let note = latewarp.note.unwrap();
+        assert!(note.contains("Tequila 0.3.0"), "{note}");
+        assert!(note.contains("manual"), "{note}");
+        assert_eq!(
+            items.iter().filter(|item| item.id == LATEWARP_ID).count(),
+            1
+        );
         let bcpack = items.iter().find(|item| item.id == "bcpack").unwrap();
         assert_eq!(bcpack.action, "info");
         assert!(bcpack.note.unwrap().contains("unresolved"));
@@ -2197,13 +2260,62 @@ mod tests {
     }
 
     #[test]
-    fn latewarp_list_reports_manual_missing_without_install_action() {
+    fn latewarp_list_reports_optional_pinned_download_missing() {
         let temp = tempfile::tempdir().unwrap();
         let status = latewarp_status(Some(temp.path()));
         assert_eq!(status.status, State::Missing);
-        assert_eq!(status.action, "manual");
+        assert_eq!(status.action, "download");
         assert!(status.optional);
+        assert_eq!(status.id, LATEWARP_ID);
+        assert_eq!(status.missing, vec![LATEWARP_NAME.to_owned()]);
         assert!(status.found_path.is_none());
+        let items = list(Some(temp.path()), None);
+        assert_eq!(
+            items.iter().filter(|item| item.id == LATEWARP_ID).count(),
+            1
+        );
+        assert_eq!(
+            items
+                .iter()
+                .filter(|item| item.action == "download" && !item.optional)
+                .count(),
+            9
+        );
+    }
+
+    #[test]
+    fn latewarp_status_detects_other_locations_and_flags_dlss_mismatch() {
+        let temp = tempfile::tempdir().unwrap();
+        let detected_root = temp.path().join("detected");
+        fs::create_dir_all(detected_root.join("streamline")).unwrap();
+        fs::write(
+            detected_root.join("streamline").join(LATEWARP_NAME),
+            b"latewarp-streamline",
+        )
+        .unwrap();
+        let detected = latewarp_status(Some(&detected_root));
+        assert_eq!(detected.status, State::Detected);
+        assert!(detected.optional);
+        assert_eq!(detected.action, "download");
+        assert!(
+            detected
+                .found_path
+                .as_deref()
+                .is_some_and(|path| path.ends_with(LATEWARP_NAME))
+        );
+
+        let mismatch_root = temp.path().join("mismatch");
+        fs::create_dir_all(mismatch_root.join("dlss")).unwrap();
+        fs::write(
+            mismatch_root.join("dlss").join(LATEWARP_NAME),
+            b"not-the-pinned-dll",
+        )
+        .unwrap();
+        let mismatch = latewarp_status(Some(&mismatch_root));
+        assert_eq!(mismatch.status, State::Installed);
+        assert_eq!(mismatch.mismatched, vec![LATEWARP_NAME.to_owned()]);
+        assert!(mismatch.missing.is_empty());
+        assert!(mismatch.found_sha256.is_some());
     }
 
     #[test]
@@ -2267,12 +2379,43 @@ mod tests {
         assert_eq!(shader.status, State::Verified);
         assert_eq!(shader.present, Some(195));
         assert_eq!(shader.foreign, Some(0));
-        let report = scan_specs(vec![("validation".to_owned(), validation, 5)]);
+        let latewarp = items.iter().find(|item| item.id == LATEWARP_ID).unwrap();
+        assert_eq!(latewarp.status, State::Verified, "validation runtime should verify pinned latewarp");
+        assert_eq!(
+            latewarp.found_sha256.as_deref(),
+            Some("4cd075c1602458f731480db39c8c84965fb15c36e77c5ecc3304a6c199a893d2")
+        );
+        assert!(
+            latewarp
+                .found_path
+                .as_deref()
+                .is_some_and(|path| path.ends_with(LATEWARP_NAME))
+        );
+        let report = scan_specs(vec![("validation".to_owned(), validation.clone(), 5)]);
         let dlss = report.packages.iter().find(|pkg| pkg.id == "dlss").unwrap();
         let dlss_rr = report.packages.iter().find(|pkg| pkg.id == "dlss-rr").unwrap();
         assert!(dlss.matched_count >= 1, "validation runtime should match DLSS");
         assert!(dlss_rr.matched_count >= 1, "validation runtime should match DLSS RR");
+        let latewarp_scan = report
+            .packages
+            .iter()
+            .find(|pkg| pkg.id == LATEWARP_ID)
+            .unwrap();
+        assert_eq!(latewarp_scan.matched_count, 1);
         assert!(report.packages.iter().all(|pkg| pkg.member_count >= 1));
+
+        let source = validation.join("dlss").join(LATEWARP_NAME);
+        let temp = tempfile::tempdir().unwrap();
+        import_package(temp.path(), LATEWARP_ID, &[source], &|_| {}).unwrap();
+        let imported = status(temp.path(), lookup(LATEWARP_ID).unwrap());
+        assert_eq!(imported.status, State::Verified);
+        assert!(temp.path().join("dlss").join(LATEWARP_NAME).is_file());
+        let row = list(Some(temp.path()), None)
+            .into_iter()
+            .find(|item| item.id == LATEWARP_ID)
+            .unwrap();
+        assert_eq!(row.status, State::Verified);
+        assert!(row.mismatched.is_empty());
     }
 
     #[test]

@@ -349,6 +349,10 @@ const COMMUNITY_LINKS: &[(&str, &str)] = &[
         "https://github.com/ShyVortex/dlss-unlocked/releases/tag/NR-v0.10.11",
     ),
     (
+        "latewarp-release",
+        "https://github.com/skuza-oss/vodka-runtimes/releases/tag/latewarp-310.7",
+    ),
+    (
         "nvidia-reflex2",
         "https://www.nvidia.com/en-us/geforce/news/reflex-2-the-finals-pc-latency-optimization-guide/",
     ),

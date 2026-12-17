@@ -78,6 +78,12 @@ pub struct LaunchOptions {
     pub allow_tearing: bool,
     pub vsync: bool,
     pub async_compute: bool,
+    /// Direct heap uploads in CPU-mapped card memory (`LARP_HEAP_DIRECT=0`
+    /// when turned off; Subzki 0.3.0 runtime default is on).
+    pub heap_direct: bool,
+    /// Direct buffer-object uploads in CPU-mapped card memory
+    /// (`LARP_OBJECT_DIRECT=0` when turned off; runtime default on).
+    pub object_direct: bool,
     pub weather_fix: bool,
     /// Opt-in runtime Rain Fix (`LARP_RAIN_FIX=1`, VODKA 0.7.4 port in Subzki).
     pub rain_fix: bool,
@@ -188,6 +194,8 @@ impl Default for LaunchOptions {
             allow_tearing: true,
             vsync: false,
             async_compute: true,
+            heap_direct: true,
+            object_direct: true,
             weather_fix: false,
             rain_fix: false,
             prepare_shaders_before_play: true,
@@ -652,6 +660,29 @@ mod tests {
                     .unwrap();
             assert_eq!(cfg.launch.quad_prewarm, enabled);
         }
+    }
+
+    #[test]
+    fn direct_gpu_upload_toggles_default_on_and_survive_round_trip() {
+        let cfg = Config::default();
+        assert!(cfg.launch.heap_direct);
+        assert!(cfg.launch.object_direct);
+        let legacy: Config = serde_json::from_str(r#"{"launch":{}}"#).unwrap();
+        assert!(legacy.launch.heap_direct);
+        assert!(legacy.launch.object_direct);
+        let disabled: Config = serde_json::from_value(
+            serde_json::json!({"launch":{"heapDirect":false,"objectDirect":false}}),
+        )
+        .unwrap();
+        assert!(!disabled.launch.heap_direct);
+        assert!(!disabled.launch.object_direct);
+        let saved = serde_json::to_value(&disabled).unwrap();
+        assert_eq!(saved["launch"]["heapDirect"], false);
+        assert_eq!(saved["launch"]["objectDirect"], false);
+        assert_eq!(
+            serde_json::from_value::<Config>(saved).unwrap(),
+            disabled
+        );
     }
 
     #[test]

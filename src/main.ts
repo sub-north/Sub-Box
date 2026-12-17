@@ -1868,32 +1868,25 @@ function renderDlssRuntimeCallouts(): string {
   const wantsNr = settingValue('neural_rendering') === 'on'
   const wantsFrameWarp = settingValue('frame_warp') === 'on'
   const features = [
-    { enabled: wantsFrameWarp, id: 'dlss-latewarp', label: 'Reflex 2 Frame Warp', manual: true },
-    { enabled: wantsNr, id: 'dlss-nr', label: 'DLSS 5 Neural Rendering package', manual: false },
-    { enabled: wantsXess, id: 'xess', label: 'Intel XeSS 3.0.2', manual: false },
-    { enabled: dlssAvailable && settingValue('ray_reconstruction') === 'on', id: 'dlss-rr', label: 'DLSS Ray Reconstruction', manual: false },
-    { enabled: dlssAvailable && config.launch.dlssInt8 !== 'off', id: 'dlss-int8', label: 'DLSS INT8 Accelerator', manual: false },
+    { enabled: wantsFrameWarp, id: 'dlss-latewarp', label: 'Reflex 2 Frame Warp' },
+    { enabled: wantsNr, id: 'dlss-nr', label: 'DLSS 5 Neural Rendering package' },
+    { enabled: wantsXess, id: 'xess', label: 'Intel XeSS 3.0.2' },
+    { enabled: dlssAvailable && settingValue('ray_reconstruction') === 'on', id: 'dlss-rr', label: 'DLSS Ray Reconstruction' },
+    { enabled: dlssAvailable && config.launch.dlssInt8 !== 'off', id: 'dlss-int8', label: 'DLSS INT8 Accelerator' },
   ]
   const unavailable = !config.paths.larpExe
   const disabled = unavailable || runtimeBusy || isBusyProcess() || updateInstalling
   return features
     .filter(({ enabled, id }) => enabled && packages.some(pkg => pkg.id === id && pkg.status === 'Missing'))
-    .map(({ id, label, manual }) => manual
-      ? `
+    .map(({ id, label }) => `
       <div class="callout" role="note">
         <div class="callout-body">
           <span class="callout-icon">${icons.info}</span>
-          <p class="callout-text"><strong>${esc(label)}</strong> needs NVIDIA\u2019s <code>nvngx_latewarp.dll</code>, which Sub-Box never downloads or bundles. Place your own copy in <code>dlss\\</code> or <code>streamline\\</code> under the runtime (or use the NVIDIA driver\u2019s NGX copy). Frame Warp stays off until you enable it and the DLL is present; see Runtimes for manual guidance.</p>
-        </div>
-        <div class="callout-actions">
-          <button type="button" class="btn sm" data-tab="Runtimes">Open Runtimes</button>
-        </div>
-      </div>`
-      : `
-      <div class="callout" role="note">
-        <div class="callout-body">
-          <span class="callout-icon">${icons.info}</span>
-          <p class="callout-text">Install the optional <strong>${esc(label)}</strong> runtime to use this setting.</p>
+          <p class="callout-text">Install the optional <strong>${esc(label)}</strong> runtime to use this setting.${
+            id === 'dlss-latewarp'
+              ? ' The pinned 310.7 runtime downloads on demand from the third-party mirror (never bundled); a manual <code>nvngx_latewarp.dll</code> copy is still detected.'
+              : ''
+          }</p>
         </div>
         <div class="callout-actions">
           <button type="button" class="btn sm primary" data-runtime="${esc(id)}" data-unavailable="${unavailable}"${disabled ? ' disabled' : ''}>
@@ -2691,7 +2684,7 @@ const RUNTIME_CATEGORIES: { id: string; label: string; hint: string }[] = [
   {
     id: 'framegen',
     label: 'Frame generation & Reflex',
-    hint: 'Streamline, MFG-Unlocker and optional manual-only Reflex 2 Frame Warp.',
+    hint: 'Streamline, MFG-Unlocker and optional Reflex 2 Frame Warp.',
   },
   {
     id: 'shaders',
@@ -2731,7 +2724,6 @@ function renderRuntimeBadgeHtml(status: string, pkg?: Package): string {
   if (status === 'Partial') return `<span class="dot warn"></span><span>${pkg?.id === 'shader-pack' ? 'Incomplete' : 'Partial'}</span>`
   if (status === 'Detected') return `${icons.shieldCheck}<span>Detected</span>`
   if (status === 'Bundled') return `<span class="dot ok"></span><span>Built in</span>`
-  if (pkg?.action === 'manual') return `<span class="dot hollow"></span><span>Manual only · not found</span>`
   if (pkg?.id === 'bcpack') return `<span class="dot hollow"></span><span>No runtime configured</span>`
   if (pkg?.optional) return `<span class="dot hollow"></span><span>Optional · not found</span>`
   const dot = pkg && ((pkg.action === 'download' && !pkg.optional) || pkg.id === 'shader-pack') ? 'warn' : 'hollow'

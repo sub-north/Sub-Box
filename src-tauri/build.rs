@@ -31,6 +31,7 @@ fn main() {
     // Release identity embedded in the launcher binary.
     println!("cargo:rerun-if-env-changed=SUB_BOX_BUILD_ID");
     println!("cargo:rerun-if-env-changed=TEQUILA_BUILD_ID");
+    println!("cargo:rerun-if-env-changed=SUB_BOX_UPDATE_REPO");
     let id = env::var("SUB_BOX_BUILD_ID")
         .ok()
         .filter(|v| !v.is_empty())

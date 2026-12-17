@@ -62,6 +62,8 @@ export interface LaunchOptions {
   allowTearing: boolean
   vsync: boolean
   asyncCompute: boolean
+  heapDirect: boolean
+  objectDirect: boolean
   weatherFix: boolean
   rainFix: boolean
   prepareShadersBeforePlay: boolean

@@ -131,6 +131,12 @@ fn elevated_powershell(script: &str) -> Result<()> {
 // Hardware facts
 // ---------------------------------------------------------------------------
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HagsLive {
+    supported: bool,
+    enabled: bool,
+}
+
 #[derive(Debug, Default)]
 struct Facts {
     gpu: String,
@@ -141,6 +147,83 @@ struct Facts {
     /// Hardware (non-software) adapters.
     adapters: usize,
     ram_gb: f64,
+    /// Live kernel WDDM 2.7 hardware-scheduling state for the selected adapter.
+    hags_live: Option<HagsLive>,
+    /// D3D12 `GPUUploadHeapSupported` (CPU-mapped card memory / large BAR).
+    gpu_upload_heaps: Option<bool>,
+}
+
+/// Live hardware-scheduling state from the WDDM 2.7 adapter caps. The registry
+/// `HwSchMode` value only records the requested setting and can say On while
+/// the kernel still has scheduling off until a restart.
+#[cfg(windows)]
+fn query_hags_live(luid: windows::Win32::Foundation::LUID) -> Option<HagsLive> {
+    use windows::Wdk::Graphics::Direct3D::{
+        D3DKMTCloseAdapter, D3DKMTOpenAdapterFromLuid, D3DKMTQueryAdapterInfo,
+        D3DKMT_CLOSEADAPTER, D3DKMT_OPENADAPTERFROMLUID, D3DKMT_QUERYADAPTERINFO,
+        D3DKMT_WDDM_2_7_CAPS, KMTQAITYPE_WDDM_2_7_CAPS,
+    };
+    // SAFETY: the driver fills the sized WDDM 2.7 caps buffer; the adapter
+    // handle opened from the DXGI LUID is closed on every path after opening.
+    unsafe {
+        let mut open = D3DKMT_OPENADAPTERFROMLUID {
+            AdapterLuid: luid,
+            hAdapter: 0,
+        };
+        if D3DKMTOpenAdapterFromLuid(&mut open).0 < 0 {
+            return None;
+        }
+        let mut caps = D3DKMT_WDDM_2_7_CAPS::default();
+        let mut query = D3DKMT_QUERYADAPTERINFO {
+            hAdapter: open.hAdapter,
+            Type: KMTQAITYPE_WDDM_2_7_CAPS,
+            pPrivateDriverData: (&mut caps as *mut D3DKMT_WDDM_2_7_CAPS).cast(),
+            PrivateDriverDataSize: std::mem::size_of::<D3DKMT_WDDM_2_7_CAPS>() as u32,
+        };
+        let status = D3DKMTQueryAdapterInfo(&mut query);
+        let close = D3DKMT_CLOSEADAPTER {
+            hAdapter: open.hAdapter,
+        };
+        let _ = D3DKMTCloseAdapter(&close);
+        if status.0 < 0 {
+            return None;
+        }
+        let bits = std::ptr::read_unaligned(std::ptr::addr_of!(caps.Anonymous.Value));
+        Some(HagsLive {
+            supported: bits & 1 != 0,
+            enabled: bits & 2 != 0,
+        })
+    }
+}
+
+/// D3D12 GPU upload heap (CPU-mapped card memory) support for the selected
+/// adapter: the same `D3D12_OPTIONS16::GPUUploadHeapSupported` query the
+/// runtime uses before its direct heap/object upload paths.
+#[cfg(windows)]
+fn probe_gpu_upload_heaps(adapter: &windows::Win32::Graphics::Dxgi::IDXGIAdapter1) -> Option<bool> {
+    use windows::Win32::Graphics::{
+        Direct3D::D3D_FEATURE_LEVEL_11_0,
+        Direct3D12::{
+            D3D12_FEATURE_DATA_D3D12_OPTIONS16, D3D12_FEATURE_D3D12_OPTIONS16, D3D12CreateDevice,
+            ID3D12Device,
+        },
+    };
+    let mut device: Option<ID3D12Device> = None;
+    // SAFETY: plain D3D12 queries on the selected DXGI adapter.
+    unsafe {
+        D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, &mut device).ok()?;
+    }
+    let device = device?;
+    let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
+    let asked = unsafe {
+        device.CheckFeatureSupport(
+            D3D12_FEATURE_D3D12_OPTIONS16,
+            (&raw mut options).cast(),
+            std::mem::size_of_val(&options) as u32,
+        )
+    };
+    asked.ok()?;
+    Some(options.GPUUploadHeapSupported.as_bool())
 }
 
 #[cfg(windows)]
@@ -181,6 +264,8 @@ fn facts() -> Facts {
                 facts.gpu = String::from_utf16_lossy(&desc.Description).trim_end_matches('\0').to_owned();
                 facts.vendor = desc.VendorId;
                 facts.vram_gb = desc.DedicatedVideoMemory as f64 / (1u64 << 30) as f64;
+                facts.hags_live = query_hags_live(desc.AdapterLuid);
+                facts.gpu_upload_heaps = probe_gpu_upload_heaps(adapter);
                 if desc.VendorId == 0x10de {
                     if let Ok(umd) = adapter.CheckInterfaceSupport(&IDXGIDevice::IID) {
                         facts.nvidia_driver = Some(nvidia_version(umd as u64));
@@ -440,16 +525,76 @@ fn check_gpu_preference(facts: &Facts, exe: &Path) -> Option<Check> {
     })
 }
 
+fn hags_result(live: Option<HagsLive>, registry_mode: Option<u32>) -> (Status, String, Option<&'static str>) {
+    match (live, registry_mode) {
+        (Some(live), _) if live.enabled => (
+            Status::Ok,
+            "On (live kernel state; needed for DLSS Frame Generation).".into(),
+            None,
+        ),
+        (Some(_), Some(2)) => (
+            Status::Warn,
+            "Requested in the registry (HwSchMode=2) but the kernel reports it off. Restart Windows to apply it; if it stays off, update the GPU driver or BIOS.".into(),
+            None,
+        ),
+        (Some(live), _) if !live.supported => (
+            Status::Warn,
+            "Off: this GPU/driver reports hardware scheduling unsupported. DLSS Frame Generation cannot run without it.".into(),
+            None,
+        ),
+        (Some(_), _) => (
+            Status::Warn,
+            "Off (live kernel state): DLSS Frame Generation cannot run without it.".into(),
+            Some("Turn on"),
+        ),
+        (None, Some(2)) => (
+            Status::Ok,
+            "On (registry; live kernel state could not be read).".into(),
+            None,
+        ),
+        (None, _) => (
+            Status::Warn,
+            "Off: DLSS Frame Generation cannot run without it.".into(),
+            Some("Turn on"),
+        ),
+    }
+}
+
 fn check_hags(facts: &Facts) -> Option<Check> {
     if facts.vendor != 0x10de {
         return None;
     }
     let title = "Hardware-accelerated GPU scheduling";
     let mode = reg_value(GRAPHICS_KEY, "HwSchMode").and_then(|d| dword(&d));
-    Some(match mode {
-        Some(2) => Check::new("hags", title, Status::Ok, "On (needed for DLSS Frame Generation)."),
-        _ => Check::new("hags", title, Status::Warn, "Off: DLSS Frame Generation cannot run without it.").fix("Turn on", true, true),
+    let (status, detail, fix) = hags_result(facts.hags_live, mode);
+    let check = Check::new("hags", title, status, detail);
+    Some(match fix {
+        Some(label) => check.fix(label, true, true),
+        None => check,
     })
+}
+
+fn gpu_upload_check_from(supported: bool) -> Check {
+    let title = "GPU upload heaps (ReBAR)";
+    if supported {
+        Check::new(
+            "gpuupload",
+            title,
+            Status::Ok,
+            "Supported: D3D12 GPU upload heaps are available (CPU-accessible VRAM path; large BAR/ReBAR with Windows 11 24H2+ and a WDDM driver). Subzki's direct heap and object uploads can use it.",
+        )
+    } else {
+        Check::new(
+            "gpuupload",
+            title,
+            Status::Info,
+            "Not reported by this OS/driver/GPU: D3D12 GPU upload heaps need Windows 11 24H2+, a WDDM driver and CPU-visible VRAM (large BAR/ReBAR). Subzki still runs; direct heap/object uploads fall back to copy-queue uploads.",
+        )
+    }
+}
+
+fn check_gpu_upload(facts: &Facts) -> Option<Check> {
+    Some(gpu_upload_check_from(facts.gpu_upload_heaps?))
 }
 
 /// Files of the game dump whose absence the title asserts on.
@@ -789,6 +934,7 @@ pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) ->
     checks.extend(check_nvprofile(&facts, exe, root));
     checks.extend(check_gpu_preference(&facts, exe));
     checks.extend(check_hags(&facts));
+    checks.extend(check_gpu_upload(&facts));
     checks.push(check_game_files(&config.paths.game_dir));
     checks.push(check_shader_replace(config, root));
     checks.push(check_vcredist(root));
@@ -1009,6 +1155,53 @@ mod tests {
             vec!["G:"]
         );
         assert_eq!(managed_pagefile_drives(r"?:\pagefile.sys", None, "C:"), vec!["C:"]);
+    }
+
+    #[test]
+    fn hags_uses_live_state_and_warns_when_registry_on_but_kernel_off() {
+        let on = HagsLive {
+            supported: true,
+            enabled: true,
+        };
+        let off = HagsLive {
+            supported: true,
+            enabled: false,
+        };
+        let unsupported = HagsLive {
+            supported: false,
+            enabled: false,
+        };
+        assert_eq!(hags_result(Some(on), Some(2)).0, Status::Ok);
+        assert_eq!(hags_result(Some(on), None).0, Status::Ok);
+        let (status, detail, fix) = hags_result(Some(off), Some(2));
+        assert_eq!(status, Status::Warn);
+        assert!(detail.contains("Restart Windows"), "{detail}");
+        assert!(fix.is_none());
+        let (status, detail, fix) = hags_result(Some(off), Some(1));
+        assert_eq!(status, Status::Warn);
+        assert!(detail.contains("live kernel state"), "{detail}");
+        assert_eq!(fix, Some("Turn on"));
+        let (status, _, fix) = hags_result(Some(unsupported), None);
+        assert_eq!(status, Status::Warn);
+        assert!(fix.is_none());
+        assert_eq!(hags_result(None, Some(2)).0, Status::Ok);
+        let (status, _, fix) = hags_result(None, Some(1));
+        assert_eq!(status, Status::Warn);
+        assert_eq!(fix, Some("Turn on"));
+    }
+
+    #[test]
+    fn gpu_upload_readout_is_informational_when_unsupported() {
+        let supported = gpu_upload_check_from(true);
+        assert_eq!(supported.id, "gpuupload");
+        assert_eq!(supported.status, Status::Ok);
+        assert!(supported.detail.contains("Supported"));
+        assert!(supported.fix.is_none());
+        let unsupported = gpu_upload_check_from(false);
+        assert_eq!(unsupported.status, Status::Info);
+        assert!(unsupported.detail.contains("fall back"));
+        assert!(unsupported.fix.is_none());
+        assert!(check_gpu_upload(&Facts::default()).is_none());
     }
 
     #[test]

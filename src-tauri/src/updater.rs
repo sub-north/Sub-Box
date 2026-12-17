@@ -6,6 +6,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+use std::{fmt, io::ErrorKind};
+
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
@@ -238,6 +241,40 @@ fn http_client(timeout: Duration) -> Result<Client> {
         .context("Creating HTTP client for updater")
 }
 
+/// A connection reset, abort or broken pipe while sending a GET can be retried
+/// once before reading a response body. HTTP status errors and failures while
+/// reading a partial body are not transient and are handled by the caller.
+fn is_transient_connection_error(error: &(dyn std::error::Error + 'static)) -> bool {
+    let mut current = Some(error);
+    while let Some(error) = current {
+        if let Some(io) = error.downcast_ref::<std::io::Error>()
+            && matches!(
+                io.kind(),
+                std::io::ErrorKind::BrokenPipe
+                    | std::io::ErrorKind::ConnectionAborted
+                    | std::io::ErrorKind::ConnectionReset
+            )
+        {
+            return true;
+        }
+        current = error.source();
+    }
+    false
+}
+
+fn retry_once_on_reset<T, E>(
+    mut attempt: impl FnMut() -> std::result::Result<T, E>,
+) -> std::result::Result<T, E>
+where
+    E: std::error::Error + 'static,
+{
+    match attempt() {
+        Ok(value) => Ok(value),
+        Err(error) if is_transient_connection_error(&error) => attempt(),
+        Err(error) => Err(error),
+    }
+}
+
 /// Remove any `.old` / `.new` launcher artifact left behind by a previous self-update.
 pub fn cleanup_old_launcher() {
     let Ok(exe) = std::env::current_exe() else {
@@ -381,8 +418,7 @@ fn download_verified_zip(
         0,
         info.asset_size,
     );
-    let sums_resp = with_github_auth(client.get(checksums_url))
-        .send()
+    let sums_resp = retry_once_on_reset(|| with_github_auth(client.get(checksums_url)).send())
         .context("Downloading SHA256SUMS.txt")?;
     ensure!(
         sums_resp.status().is_success(),
@@ -400,8 +436,7 @@ fn download_verified_zip(
         0,
         info.asset_size,
     );
-    let mut response = with_github_auth(client.get(asset_url))
-        .send()
+    let mut response = retry_once_on_reset(|| with_github_auth(client.get(asset_url)).send())
         .context("Downloading sub-box-win64.zip")?;
     ensure!(
         response.status().is_success(),
@@ -963,6 +998,83 @@ mod tests {
         // User data untouched!
         assert_eq!(fs::read(&save_file).unwrap(), b"heat_haze=off\n");
         assert!(!dir.path().parent().unwrap().join("escape.txt").exists());
+    }
+
+    #[derive(Debug)]
+    struct WrappedError {
+        inner: std::io::Error,
+    }
+
+    impl fmt::Display for WrappedError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "wrapped: {}", self.inner)
+        }
+    }
+
+    impl std::error::Error for WrappedError {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            Some(&self.inner)
+        }
+    }
+
+    #[test]
+    fn updater_retries_once_only_on_reset_abort_or_broken_pipe() {
+        use std::cell::Cell;
+        let wrapped = WrappedError {
+            inner: std::io::Error::new(ErrorKind::ConnectionReset, "reset"),
+        };
+        assert!(is_transient_connection_error(&wrapped));
+        for kind in [
+            ErrorKind::BrokenPipe,
+            ErrorKind::ConnectionAborted,
+            ErrorKind::ConnectionReset,
+        ] {
+            assert!(is_transient_connection_error(&WrappedError {
+                inner: std::io::Error::new(kind, "transient"),
+            }));
+        }
+        for kind in [ErrorKind::TimedOut, ErrorKind::UnexpectedEof, ErrorKind::Other] {
+            assert!(!is_transient_connection_error(&WrappedError {
+                inner: std::io::Error::new(kind, "not transient"),
+            }));
+        }
+
+        // Transient failure: one retry, then the second error is returned.
+        let calls = Cell::new(0);
+        let result: std::result::Result<(), WrappedError> = retry_once_on_reset(|| {
+            calls.set(calls.get() + 1);
+            Err(WrappedError {
+                inner: std::io::Error::new(ErrorKind::ConnectionAborted, "aborted"),
+            })
+        });
+        assert!(result.is_err());
+        assert_eq!(calls.get(), 2);
+
+        // Transient first attempt, successful retry.
+        let calls = Cell::new(0);
+        let result = retry_once_on_reset(|| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 1 {
+                Err(WrappedError {
+                    inner: std::io::Error::new(ErrorKind::BrokenPipe, "pipe"),
+                })
+            } else {
+                Ok(42)
+            }
+        });
+        assert_eq!(result.unwrap(), 42);
+        assert_eq!(calls.get(), 2);
+
+        // Non-transient error is not retried.
+        let calls = Cell::new(0);
+        let result: std::result::Result<(), WrappedError> = retry_once_on_reset(|| {
+            calls.set(calls.get() + 1);
+            Err(WrappedError {
+                inner: std::io::Error::new(ErrorKind::TimedOut, "timed out"),
+            })
+        });
+        assert!(result.is_err());
+        assert_eq!(calls.get(), 1);
     }
 
     #[test]
