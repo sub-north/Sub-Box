@@ -53,7 +53,8 @@ export interface LaunchOptions {
   dlssPreset: string
   dlssInt8: string
   rt: string
-  mipBias: number | null
+  mipBias: string
+  prepareMode: 'fast' | 'balanced' | 'full'
   subrenderWorkers: number
   lazyPipelines: boolean
   perfOverlay: boolean

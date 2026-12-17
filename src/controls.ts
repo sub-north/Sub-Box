@@ -54,7 +54,7 @@ export const pathFields: PathFieldMeta[] = [
   },
 ]
 
-export type LaunchControlType = 'segmented' | 'select' | 'toggle' | 'integer' | 'decimal' | 'dll'
+export type LaunchControlType = 'segmented' | 'select' | 'toggle' | 'integer' | 'bias' | 'decimal' | 'dll'
 
 export interface LaunchFieldMeta {
   key: keyof LaunchOptions
@@ -79,9 +79,16 @@ export const launchFields: LaunchFieldMeta[] = [
     choices: [['', 'Default'], ['vram', 'vram'], ['full', 'full']],
   },
   {
+    key: 'prepareMode',
+    label: 'Shader Preparation',
+    description: 'Fast translates shaders and compiles pipelines during play. Balanced also checks previously used pipelines. Full checks every pipeline and takes the longest.',
+    control: 'segmented',
+    choices: [['fast', 'Fast'], ['balanced', 'Balanced'], ['full', 'Full']],
+  },
+  {
     key: 'quadPrewarm',
     label: 'Prepare LOD fade variants ahead (experimental)',
-    description: 'Builds the quad-mask pipeline variant used by the title\'s LOD cross-fades before the first fade, to avoid a first-time pop.',
+    description: 'Builds the quad-mask pipeline variant used by the title\'s LOD cross-fades before the first fade, to avoid a first-time pop. Enabled by default with at least 24 GiB of RAM.',
     control: 'toggle',
   },
   {
@@ -218,7 +225,7 @@ export const launchFields: LaunchFieldMeta[] = [
     label: 'DLSS Render Preset',
     description: 'Transformer / CNN render preset for DLSS. Layer defaults to Preset K.',
     control: 'select',
-    choices: [['default', 'Default (K)'], ...pairChoices('M', 'L', 'K', 'J', 'E', 'D', 'C', 'B', 'A')],
+    choices: [['default', 'Default (K)'], ...pairChoices('O', 'N', 'M', 'L', 'K', 'J', 'E', 'D', 'C', 'B', 'A')],
   },
   {
     key: 'dlssInt8',
@@ -238,9 +245,9 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'mipBias',
     label: 'Texture Mip Bias',
-    description: 'Overrides layer texture mip bias. Negative values make textures sharper.',
-    control: 'decimal',
-    placeholder: 'Auto',
+    description: 'Stable sharpens upscaled textures without stacking on a negative game bias. Auto-soft uses the render scale alone. Auto sharpens further. Choose off or enter an offset such as -0.6.',
+    control: 'bias',
+    choices: pairChoices('stable', 'auto-soft', 'auto', 'off'),
   },
   {
     key: 'streamBudget',
@@ -418,9 +425,18 @@ export const graphicsTabFields: string[] = [
   'allowTearing',
   'vsync',
   'frame_rate',
+  'perf_alerts',
   'texture_detail',
   'gamma',
   'perfOverlay',
+]
+
+/** HDR calibration fields (settings.ini, applied on next launch). */
+export const hdrTuningFields: string[] = [
+  'hdr_peak_brightness',
+  'hdr_black_level',
+  'hdr_brightness',
+  'hdr_paper_white',
 ]
 
 /** DualSense options shown on the Controls page. */
@@ -445,6 +461,8 @@ export const upscalingTabFields: string[] = [
   'upscaler_mode',
   'dlssPreset',
   'ray_reconstruction',
+  'neural_rendering',
+  'neural_rendering_scale',
   'dlssInt8',
   'upscaler_sharpening',
   'upscaler_sharpener',
@@ -452,6 +470,8 @@ export const upscalingTabFields: string[] = [
   'frame_generator',
   'useMfgUnlocker',
   'reflex',
+  'frame_warp',
+  'frame_warp_reach',
 ]
 
 /** Game & everyday paths tab (launch preference + core user directories). */
@@ -465,6 +485,7 @@ export const advancedEngineFields: string[] = [
   'asyncCompute',
   'lazyPipelines',
   'subrenderWorkers',
+  'prepareMode',
   'mipBias',
   'streamBudget',
   'cardBudget',
@@ -490,6 +511,15 @@ export const friendlyDescriptions: Record<string, string> = {
   frame_rate: 'Target frame-rate cap. Leave Auto or pick 60 for smooth pacing.',
   upscaler: 'Render at a lower internal resolution and reconstruct cleanly with DLSS, FSR, or XeSS.',
   upscaler_mode: 'Higher quality renders more native pixels; Performance gives more FPS. Native / DLAA renders at full resolution for the best image (Series X only, needs the most VRAM).',
+  neural_rendering: 'Experimental DLSS 5 lighting and detail. Requires native Windows, a current driver and an active upscaler. Install the optional combined Neural Rendering package (NVIDIA-signed model for RTX 50 and hash-pinned openNR backend for RTX 20/30/40) in Runtimes. Uses more VRAM and reduces FPS.',
+  neural_rendering_scale: 'Lower settings reduce GPU work and fine detail while keeping the display resolution unchanged.',
+  frame_warp: 'Experimental camera correction just before display. Requires an RTX GPU, an upscaler and nvngx_latewarp.dll. Frame Warp is manual-only: Sub-Box never downloads or bundles it (see Runtimes). Works with frame generation off or set to DLSS.',
+  frame_warp_reach: 'Limits rotation per frame. Values above the default of 1.9° can smear the edges of the image.',
+  perf_alerts: 'Runtime performance alerts (F11 hides). Auto warns only when VRAM, memory or shader compiling hurts FPS; Always shows what limits FPS at the top; Off disables them. This is the runtime alert setting; the F9 overlay\u2019s low-FPS filter and frame-generation row are automatic runtime behaviour, not separate launcher settings.',
+  hdr_peak_brightness: 'Brightest highlights in HDR, in nits. Match your display peak brightness. The game\u2019s default is 1000; applies on next launch.',
+  hdr_black_level: 'How dark shadows get in HDR. Lower gives deeper blacks. The game\u2019s default is 50; applies on next launch.',
+  hdr_brightness: 'Overall HDR picture brightness. Highlights stay under peak brightness. The game\u2019s default is 50; applies on next launch.',
+  hdr_paper_white: 'Brightness of the HUD, menus and the F9/F10 overlays in HDR, in nits. Default is 150.',
   ray_reconstruction: 'Replaces built-in spatial RT denoisers with NVIDIA DLSS Ray Reconstruction (Preset F). Requires nvngx_dlssd.dll in Runtimes.',
   upscaler_sharpening: 'Post-upscale sharpening strength (HDR-safe AMD RCAS/CAS for DLSS, built-in RCAS for FSR).',
   upscaler_sharpener: 'DLSS sharpening filter: RCAS prevents halos and damps RT grain (default); CAS adds extra micro-contrast pop.',
@@ -539,6 +569,28 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: 'dlss', label: 'DLSS' },
     { value: 'fsr', label: 'FSR' },
     { value: 'xess', label: 'XeSS' },
+  ],
+  neural_rendering: [
+    { value: 'off', label: 'Off', matches: ['default', 'off'] },
+    { value: 'on', label: 'On' },
+  ],
+  neural_rendering_scale: [
+    { value: 'default', label: '100%', matches: ['default', '100%'] },
+    { value: '75%', label: '75%' },
+    { value: '50%', label: '50%' },
+    { value: '25%', label: '25%' },
+  ],
+  frame_warp: [
+    { value: 'off', label: 'Off', matches: ['default', 'off'] },
+    { value: 'on', label: 'On' },
+  ],
+  frame_warp_reach: [
+    { value: '1.0', label: '1°' },
+    { value: '1.5', label: '1.5°' },
+    { value: 'default', label: '1.9°', matches: ['default', '1.9'] },
+    { value: '2.5', label: '2.5°' },
+    { value: '3.0', label: '3°' },
+    { value: '4.0', label: '4°' },
   ],
   ray_reconstruction: [
     { value: 'off', label: 'Off', matches: ['default', 'off'] },
@@ -616,7 +668,7 @@ export const runtimeHighlights: Record<string, string> = {
   dlss: 'RTX Upscaling',
   'dlss-rr': 'RTX Ray Reconstruction',
   'dlss-int8': 'RTX 20/30 INT8 Acceleration',
-  'dlss-nr': 'Experimental',
+  'dlss-nr': 'Optional · combined package',
   fsr: 'Universal FSR',
   xess: 'Intel XeSS SR + FG',
   streamline: 'DLSS Frame Gen + Reflex',

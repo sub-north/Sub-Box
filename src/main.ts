@@ -15,6 +15,7 @@ import {
   dualsenseFields,
   gameTabPathKeys,
   graphicsTabFields,
+  hdrTuningFields,
   icons,
   isBinarySwitchDef,
   keybindGroups,
@@ -202,8 +203,10 @@ let backupRequest = 0
 /** A picked file that would replace an installed mod, waiting for confirmation. */
 let modReplace: string | undefined
 let settingsRequest = 0
+let hasSettingsBackup = false
+let ps5PresetBusy = false
 let configQueue: Promise<void> = Promise.resolve()
-let settingsQueue: Promise<void> = Promise.resolve()
+let settingsQueue: Promise<boolean> = Promise.resolve(true)
 let pendingSettingWrites: Values = {}
 let settingFlushTimer: number | undefined
 let savingCount = 0
@@ -384,6 +387,18 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
 
   if (key === 'upscaler_mode' || key === 'upscaler_sharpening') {
     if (up === 'off') return { disabled: true, offHint: 'Only when Upscaler is enabled.' }
+  }
+  if (
+    ['hdr_peak_brightness', 'hdr_black_level', 'hdr_brightness', 'hdr_paper_white'].includes(key) &&
+    settingValue('hdr') !== 'on'
+  ) {
+    return { disabled: true, offHint: 'Turn on HDR above to change HDR calibration.' }
+  }
+  if (key === 'neural_rendering_scale' && settingValue('neural_rendering') !== 'on') {
+    return { disabled: true, offHint: 'Turn on Neural Rendering to change its resolution.' }
+  }
+  if (key === 'frame_warp_reach' && settingValue('frame_warp') !== 'on') {
+    return { disabled: true, offHint: 'Turn on Frame Warp to adjust its reach.' }
   }
   if (key === 'dlssPreset' || key === 'ray_reconstruction' || key === 'dlssInt8') {
     if (up === 'off' || up === 'fsr' || up === 'xess') {
@@ -568,7 +583,34 @@ function saveConfig(flashLabel?: string): Promise<void> {
   return write
 }
 
-function flushSettingWrites(flashLabel?: string): Promise<void> {
+// Carry failures through the current batch so a preset never replaces unsaved edits.
+function queueSettingsWrite(write: (previousSaved: boolean) => Promise<void>): Promise<boolean> {
+  savingCount++
+  settingsRequest++
+  updateSyncPill()
+  const queued = settingsQueue
+    .then(async previousSaved => {
+      await write(previousSaved)
+      return previousSaved
+    })
+    .catch(error => {
+      setNotice(error, true)
+      return false
+    })
+    .then(saved => {
+      savingCount = Math.max(0, savingCount - 1)
+      updateSyncPill()
+      if (settingsQueue === queued) {
+        settingsQueue = Promise.resolve(true)
+        if (!saved) void refreshSettings()
+      }
+      return saved
+    })
+  settingsQueue = queued
+  return queued
+}
+
+function flushSettingWrites(flashLabel?: string): Promise<boolean> {
   window.clearTimeout(settingFlushTimer)
   settingFlushTimer = undefined
   const batch = { ...pendingSettingWrites }
@@ -578,28 +620,14 @@ function flushSettingWrites(flashLabel?: string): Promise<void> {
 
   if (!config.paths.dataDir) {
     setNotice('Configure Data Directory in Settings → Game & Paths to save settings.ini.', true)
-    return Promise.resolve()
+    return Promise.resolve(false)
   }
 
-  savingCount++
-  settingsRequest++
-  updateSyncPill()
   const dataDir = config.paths.dataDir
-  const write = settingsQueue.then(() => invoke<Values>('save_settings', { dataDir, changes: batch }))
-  settingsQueue = write
-    .then(result => {
-      values = result
-      if (flashLabel) flashSaved(`Saved · ${flashLabel}`)
-    })
-    .catch(error => {
-      setNotice(error, true)
-      void refreshSettings()
-    })
-    .finally(() => {
-      savingCount = Math.max(0, savingCount - 1)
-      updateSyncPill()
-    })
-  return settingsQueue
+  return queueSettingsWrite(async () => {
+    values = await invoke<Values>('save_settings', { dataDir, changes: batch })
+    if (flashLabel) flashSaved(`Saved · ${flashLabel}`)
+  })
 }
 
 function saveTitleSetting(key: string, nextValue: string, label?: string, debounceMs = 0): void {
@@ -915,6 +943,9 @@ function updateChrome(): void {
   }
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-action="install-dlss-fg"]')) {
     btn.disabled = isBusyProcess() || runtimeBusy || updateInstalling || !config.paths.larpExe
+  }
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('.ps5-pro-preset button')) {
+    btn.disabled = ps5PresetDisabled()
   }
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-action="import-shader-pack"]')) {
     btn.disabled = isBusyProcess() || runtimeBusy || updateInstalling || btn.dataset.unavailable === 'true'
@@ -1681,6 +1712,11 @@ function renderLaunchFieldRow(field: LaunchFieldMeta): string {
         </select>
         <span class="select-chevron">${icons.chevron}</span>
       </div>`
+  } else if (field.control === 'bias') {
+    controlHtml = `
+      <input id="${id}" class="input" data-option="mipBias" list="bias-modes" spellcheck="false"
+        value="${esc(val)}" placeholder="stable" aria-label="Mip bias mode or numeric offset">
+      <datalist id="bias-modes">${field.choices?.map(([v]) => `<option value="${esc(v)}"></option>`).join('')}</datalist>`
   } else if (field.control === 'toggle') {
     controlHtml = `
       ${extraAction}
@@ -1760,6 +1796,30 @@ function renderFieldByKey(key: string): string {
   return ''
 }
 
+function ps5PresetDisabled(): boolean {
+  return !config.paths.dataDir || isBusyProcess() || ps5PresetBusy
+}
+
+function renderPs5ProPreset(): string {
+  const disabled = ps5PresetDisabled() ? ' disabled' : ''
+  return `
+    <div class="callout ps5-pro-preset" role="note">
+      <div class="callout-body">
+        <span class="callout-icon">${icons.spark}</span>
+        <p class="callout-text">
+          <strong>PS5 Pro Preset</strong><br>
+          Balanced RTX graphics targeting 60 FPS with DLSS Quality and Ray Reconstruction.
+          Ultra BVH and vehicle textures, High GI, reflections, water and lighting, with tuned shadows and volumetrics.<br>
+          Replaces settings.ini and automatically saves the previous version to settings-old.ini. Check your resolution after applying.
+        </p>
+      </div>
+      <div class="callout-actions">
+        <button type="button" class="btn sm primary" id="apply-ps5-pro-preset" data-action="apply-ps5-pro-preset"${disabled}>Apply PS5 Pro Preset</button>
+        ${hasSettingsBackup ? `<button type="button" class="btn sm" id="restore-settings-backup" data-action="restore-settings-backup"${disabled}>Restore Previous</button>` : ''}
+      </div>
+    </div>`
+}
+
 function renderUpscalingCallout(): string {
   const nvidia = isNvidiaGpu()
   const stack = dlssFgStackState()
@@ -1805,20 +1865,35 @@ function renderDlssRuntimeCallouts(): string {
   const fg = settingValue('frame_generation')
   const fgActive = fg !== 'default' && fg !== 'off'
   const wantsXess = settingValue('upscaler') === 'xess' || (fgActive && settingValue('frame_generator') === 'xess')
+  const wantsNr = settingValue('neural_rendering') === 'on'
+  const wantsFrameWarp = settingValue('frame_warp') === 'on'
   const features = [
-    { enabled: wantsXess, id: 'xess', label: 'Intel XeSS 3.0.2' },
-    { enabled: dlssAvailable && settingValue('ray_reconstruction') === 'on', id: 'dlss-rr', label: 'DLSS Ray Reconstruction' },
-    { enabled: dlssAvailable && config.launch.dlssInt8 !== 'off', id: 'dlss-int8', label: 'DLSS INT8 Accelerator' },
+    { enabled: wantsFrameWarp, id: 'dlss-latewarp', label: 'Reflex 2 Frame Warp', manual: true },
+    { enabled: wantsNr, id: 'dlss-nr', label: 'DLSS 5 Neural Rendering package', manual: false },
+    { enabled: wantsXess, id: 'xess', label: 'Intel XeSS 3.0.2', manual: false },
+    { enabled: dlssAvailable && settingValue('ray_reconstruction') === 'on', id: 'dlss-rr', label: 'DLSS Ray Reconstruction', manual: false },
+    { enabled: dlssAvailable && config.launch.dlssInt8 !== 'off', id: 'dlss-int8', label: 'DLSS INT8 Accelerator', manual: false },
   ]
   const unavailable = !config.paths.larpExe
   const disabled = unavailable || runtimeBusy || isBusyProcess() || updateInstalling
   return features
     .filter(({ enabled, id }) => enabled && packages.some(pkg => pkg.id === id && pkg.status === 'Missing'))
-    .map(({ id, label }) => `
+    .map(({ id, label, manual }) => manual
+      ? `
       <div class="callout" role="note">
         <div class="callout-body">
           <span class="callout-icon">${icons.info}</span>
-          <p class="callout-text">Install the <strong>${esc(label)}</strong> runtime to use this setting.</p>
+          <p class="callout-text"><strong>${esc(label)}</strong> needs NVIDIA\u2019s <code>nvngx_latewarp.dll</code>, which Sub-Box never downloads or bundles. Place your own copy in <code>dlss\\</code> or <code>streamline\\</code> under the runtime (or use the NVIDIA driver\u2019s NGX copy). Frame Warp stays off until you enable it and the DLL is present; see Runtimes for manual guidance.</p>
+        </div>
+        <div class="callout-actions">
+          <button type="button" class="btn sm" data-tab="Runtimes">Open Runtimes</button>
+        </div>
+      </div>`
+      : `
+      <div class="callout" role="note">
+        <div class="callout-body">
+          <span class="callout-icon">${icons.info}</span>
+          <p class="callout-text">Install the optional <strong>${esc(label)}</strong> runtime to use this setting.</p>
         </div>
         <div class="callout-actions">
           <button type="button" class="btn sm primary" data-runtime="${esc(id)}" data-unavailable="${unavailable}"${disabled ? ' disabled' : ''}>
@@ -2376,7 +2451,12 @@ function drawSettingsTabContent(): void {
 
   if (settingsTab === 'graphics') {
     host.innerHTML = `
+      ${renderPs5ProPreset()}
       <div class="flat-rows">${graphicsTabFields.map(renderFieldByKey).join('')}</div>
+      <div class="adv-section">
+        <h3 class="adv-section-title">HDR Calibration</h3>
+        <div class="flat-rows">${hdrTuningFields.map(renderFieldByKey).join('')}</div>
+      </div>
       <div class="adv-section">
         <h3 class="adv-section-title">Post-Processing &amp; Screen Effects</h3>
         <div class="flat-rows">${postfxFields.map(renderFieldByKey).join('')}</div>
@@ -4039,18 +4119,23 @@ async function refreshReady(): Promise<void> {
 async function refreshSettings(report = false): Promise<void> {
   if (savingCount > 0 || Object.keys(pendingSettingWrites).length > 0 || !config.paths.dataDir) return
   const request = ++settingsRequest
-  try {
-    const snapshot = await invoke<Values>('load_settings', { dataDir: config.paths.dataDir })
-    if (request !== settingsRequest) return
-    const changed = JSON.stringify(snapshot) !== JSON.stringify(values)
-    values = snapshot
-    if (changed) {
-      if (tab === 'Play') updateQuickGraphics()
-      else if (tab === 'Settings') refreshSettingsViewPreservingFocus()
-    }
-    if (report) setNotice('Reloaded settings.ini from disk.')
-  } catch (error) {
-    if (report && request === settingsRequest) setNotice(error, true)
+  const dataDir = config.paths.dataDir
+  const [snapshot, backup] = await Promise.allSettled([
+    invoke<Values>('load_settings', { dataDir }),
+    invoke<boolean>('has_settings_backup', { dataDir }),
+  ])
+  if (request !== settingsRequest || dataDir !== config.paths.dataDir) return
+  const changed = snapshot.status === 'fulfilled' && JSON.stringify(snapshot.value) !== JSON.stringify(values)
+  const backupChanged = backup.status === 'fulfilled' && backup.value !== hasSettingsBackup
+  if (snapshot.status === 'fulfilled') values = snapshot.value
+  if (backup.status === 'fulfilled') hasSettingsBackup = backup.value
+  if (changed || (backupChanged && tab === 'Settings' && settingsTab === 'graphics')) {
+    refreshSettingsViewPreservingFocus()
+  }
+  if (report) {
+    if (snapshot.status === 'rejected') setNotice(snapshot.reason, true)
+    else if (backup.status === 'rejected') setNotice(backup.reason, true)
+    else setNotice('Reloaded settings.ini from disk.')
   }
 }
 
@@ -4070,6 +4155,7 @@ async function changePath(key: keyof Paths | 'mfgUnlocker', value: string): Prom
     if (key === 'dataDir') {
       settingsRequest++
       values = {}
+      hasSettingsBackup = false
       await refreshSettings()
       if (previous) {
         setNotice(`Data folder changed. Existing saves in "${previous}" were not moved — use PC Setup → Import Saves if you want to copy them here.`)
@@ -4497,7 +4583,16 @@ function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: ke
   if (!target.reportValidity()) return
   const field = launchFields.find(f => f.key === key)
   let value: string | boolean | number | null = target.value
-  if (target instanceof HTMLInputElement) {
+  if (key === 'mipBias') {
+    value = target.value.trim() || 'stable'
+    if (
+      !field?.choices?.some(([mode]) => mode === value) &&
+      (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value) || !Number.isFinite(Math.fround(Number(value))))
+    ) {
+      setNotice('Choose stable, auto-soft, auto, off or a finite numeric offset.', true)
+      return
+    }
+  } else if (target instanceof HTMLInputElement) {
     if (target.type === 'checkbox') value = target.checked
     else if (target.type === 'number') value = target.value === '' ? null : target.valueAsNumber
   } else if (key === 'subrenderWorkers') {
@@ -4513,6 +4608,32 @@ function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: ke
     return
   }
   setLaunchOptionValue(key, value)
+}
+
+async function replaceSettings(command: 'apply_ps5_pro_preset' | 'restore_settings_backup'): Promise<void> {
+  if (ps5PresetDisabled()) return
+  const dataDir = config.paths.dataDir
+  const applying = command === 'apply_ps5_pro_preset'
+  const focusId = document.querySelector<HTMLButtonElement>('.ps5-pro-preset button:focus')?.id
+  ps5PresetBusy = true
+  updateChrome()
+  void flushSettingWrites()
+  await queueSettingsWrite(async previousSaved => {
+    if (!previousSaved) return
+    values = await invoke<Values>(command, { dataDir })
+    hasSettingsBackup = applying
+    setNotice(
+      applying
+        ? 'PS5 Pro Preset applied (previous settings backed up to settings-old.ini)'
+        : 'Previous settings.ini restored',
+    )
+  })
+  ps5PresetBusy = false
+  updateChrome()
+  refreshSettingsViewPreservingFocus()
+  if (focusId && document.activeElement === document.body) {
+    ;(el(focusId) ?? el('apply-ps5-pro-preset'))?.focus({ preventScroll: true })
+  }
 }
 
 const PRESET_SETTING_KEYS = [
@@ -4772,7 +4893,7 @@ async function resetActiveSettingsTab(): Promise<void> {
   let tabLabel = ''
   if (settingsTab === 'graphics') {
     tabLabel = 'Graphics'
-    launchChanged = resetKeys([...graphicsTabFields, ...postfxFields, ...worldFields])
+    launchChanged = resetKeys([...graphicsTabFields, ...hdrTuningFields, ...postfxFields, ...worldFields])
   } else if (settingsTab === 'upscaling') {
     tabLabel = 'Upscaling & Frame Gen'
     launchChanged = resetKeys(upscalingTabFields)
@@ -4978,7 +5099,7 @@ function renderSaves(): string {
                 ${setupResults['saves:' + src.dataDir] ? `<p class="runtime-files-note">${esc(setupResults['saves:' + src.dataDir])}</p>` : ''}
               </div>
               <div class="runtime-actions">
-                <button type="button" class="btn sm primary" data-action="saves-import" data-source="${esc(src.dataDir)}"${setupBusy ? ' disabled' : ''}>
+                <button type="button" class="btn sm primary" data-action="saves-import-source" data-source="${esc(src.dataDir)}"${setupBusy ? ' disabled' : ''}>
                   ${icons.download}<span>Import saves</span>
                 </button>
               </div>
@@ -5634,6 +5755,12 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'apply-best-preset':
       await applyBestPreset()
       break
+    case 'apply-ps5-pro-preset':
+      await replaceSettings('apply_ps5_pro_preset')
+      break
+    case 'restore-settings-backup':
+      await replaceSettings('restore_settings_backup')
+      break
     case 'install-dlss-fg': {
       const stack = dlssFgStackState()
       const toInstall = stack.missingIds.length ? stack.missingIds : ['streamline', 'mfg']
@@ -5853,7 +5980,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       }
       break
     }
-    case 'saves-import': {
+    case 'saves-import-source': {
       const source = triggerBtn?.dataset.source ?? ''
       if (source && config.paths.dataDir) {
         setupBusy = 'saves'
