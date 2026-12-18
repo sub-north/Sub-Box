@@ -293,6 +293,7 @@ export interface Package {
   total: number | null
   foreign: number | null
   fingerprint: string | null
+  safety?: PackageSafetyMeta
 }
 
 export interface ScanRoot {

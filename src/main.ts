@@ -352,8 +352,15 @@ function compactGpuName(gpu: string | null | undefined): string {
     .trim()
 }
 
+function isLegacyGtxGpu(): boolean {
+  const gpu = hardware?.gpu
+  if (!gpu) return false
+  return /\bgtx\b/i.test(gpu) && !/\brtx\b/i.test(gpu)
+}
+
 function isNvidiaGpu(): boolean {
-  return !hardware?.gpu || /nvidia|geforce|rtx|gtx/i.test(hardware.gpu)
+  if (isLegacyGtxGpu()) return false
+  return !hardware?.gpu || /nvidia|geforce|rtx/i.test(hardware.gpu)
 }
 
 function isIntelGpu(): boolean {
@@ -1863,7 +1870,8 @@ function renderPs5ProPreset(): string {
         <p class="callout-text">
           <strong>PS5 Pro Preset</strong><br>
           Balanced RTX graphics targeting 60 FPS with DLSS Quality and Ray Reconstruction.
-          Ultra BVH and vehicle textures, High GI, reflections, water and lighting, with tuned shadows and volumetrics.<br>
+          Ultra BVH and vehicle textures, High GI, reflections, water and lighting, with tuned shadows and volumetrics.
+          GPUs under 14 GiB VRAM automatically select Medium texture streaming.<br>
           Replaces settings.ini and automatically saves the previous version to settings-old.ini. Check your resolution after applying.
         </p>
       </div>
@@ -1875,6 +1883,22 @@ function renderPs5ProPreset(): string {
 }
 
 function renderUpscalingCallout(): string {
+  if (isLegacyGtxGpu()) {
+    const gpuLabel = compactGpuName(hardware?.gpu)
+    return `
+      <div class="callout callout-warn" role="alert">
+        <div class="callout-body">
+          <span class="callout-icon">${icons.info}</span>
+          <p class="callout-text">
+            <strong>Legacy GPU (Unsupported):</strong> <strong>${esc(gpuLabel)}</strong> is a pre-RTX NVIDIA GeForce GTX card. It lacks hardware ray tracing, DLSS, and DLSS Frame Generation — expect missing features or unstable rendering. If launching, use <strong>FSR Quality</strong> and keep ray tracing and DLSS off.
+          </p>
+        </div>
+        <div class="callout-actions">
+          <button type="button" class="btn sm" data-action="apply-best-preset">Apply Subzki Quality (FSR fallback)</button>
+        </div>
+      </div>`
+  }
+
   const nvidia = isNvidiaGpu()
   const stack = dlssFgStackState()
 
@@ -2947,9 +2971,42 @@ function renderRuntimeRow(pkg: Package): string {
     }
   }
 
+  const safety = pkg.safety
+  const safetyChips: string[] = []
+  const safetyWarnings: string[] = []
+  if (safety) {
+    if (safety.brokenVersions.length) {
+      const brokenList = safety.brokenVersions.join(', ')
+      safetyChips.push(
+        `<span class="runtime-tag runtime-tag-danger" title="Withdrawn / known broken version(s): ${esc(brokenList)}. Already-installed copies remain launchable.">Withdrawn / Broken</span>`,
+      )
+      safetyWarnings.push(
+        `Withdrawn / broken version(s): ${brokenList}. Existing installed copies remain launchable, but avoid reinstalling withdrawn releases.`,
+      )
+    }
+    if (safety.supersededVersions.length) {
+      const oldList = safety.supersededVersions.join(', ')
+      safetyChips.push(
+        `<span class="runtime-tag runtime-tag-optional" title="Superseded by the current pinned version: ${esc(oldList)}. Existing installed copies remain launchable.">Superseded: ${esc(oldList)}</span>`,
+      )
+    }
+    if (safety.clearOnVersionChange) {
+      safetyChips.push(
+        `<span class="runtime-tag" title="Shader/runtime caches should be cleared when this package version changes.">Clears cache on update</span>`,
+      )
+    }
+    if (safety.termsKey) {
+      const shortTerms = safety.termsKey.length > 24 ? `${safety.termsKey.slice(0, 24)}…` : safety.termsKey
+      safetyChips.push(
+        `<span class="runtime-tag" title="Terms key: ${esc(safety.termsKey)}">Terms: ${esc(shortTerms)}</span>`,
+      )
+    }
+  }
+
   const missingHtml = notes.map(note => `<p class="runtime-files-note">${esc(note)}</p>`).join('')
+  const safetyWarnHtml = safetyWarnings.map(w => `<p class="runtime-files-note runtime-files-warn">${esc(w)}</p>`).join('')
   const caveatHtml = pkg.note ? `<p class="runtime-caveat-note">${esc(pkg.note)}</p>` : ''
-  const metaLine = `<p class="runtime-source-line"><span class="runtime-tag">${esc(pkg.redistribution)}</span><span>Licence: ${esc(pkg.licence)}</span></p>`
+  const metaLine = `<p class="runtime-source-line"><span class="runtime-tag">${esc(pkg.redistribution)}</span><span>Licence: ${esc(pkg.licence)}</span>${safetyChips.join('')}</p>`
   const actions: string[] = []
   actions.push(
     `<span class="verify-badge" id="badge-${esc(pkg.id)}" data-status="${esc(status)}">${renderRuntimeBadgeHtml(status, pkg)}</span>`,
@@ -2992,6 +3049,7 @@ function renderRuntimeRow(pkg: Package): string {
         <p class="runtime-detail">${esc(pkg.detail)}</p>
         ${statsHtml}
         ${missingHtml}
+        ${safetyWarnHtml}
         ${caveatHtml}
         ${metaLine}
       </div>
