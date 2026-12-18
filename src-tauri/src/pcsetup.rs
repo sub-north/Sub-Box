@@ -917,12 +917,35 @@ fn check_vcredist(root: &Path) -> Check {
     }
 }
 
+fn check_adapter_drivers() -> Option<Check> {
+    let hw = crate::hardware::detect();
+    if hw.adapters.is_empty() {
+        return None;
+    }
+    let summary = hw
+        .adapters
+        .iter()
+        .map(|a| {
+            let vram_gb = a.vram_bytes as f64 / (1u64 << 30) as f64;
+            let drv = a
+                .nvidia_version
+                .as_deref()
+                .or(a.driver_version.as_deref())
+                .unwrap_or("unknown");
+            format!("{} ({}, {:.1} GB, drv {})", a.name, a.vendor, vram_gb, drv)
+        })
+        .collect::<Vec<_>>()
+        .join(" · ");
+    Some(Check::new("adapter-drivers", "Display adapters & drivers", Status::Info, summary))
+}
+
 /// Every check, for the launcher's config and the settings it read.
 pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) -> Vec<Check> {
     let facts = facts();
     let procs = processes();
     let exe = &config.paths.larp_exe;
     let mut checks = vec![check_cpu_isa(), check_gpu(&facts)];
+    checks.extend(check_adapter_drivers());
     checks.extend(check_driver(&facts));
     checks.extend(check_preset(&facts, console, texture));
     checks.push(check_pagefile(&facts));
