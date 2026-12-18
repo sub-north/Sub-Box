@@ -627,14 +627,9 @@ pub struct ShaderPackAudit {
     pub is_source_tree: bool,
 }
 
-/// Resolves the active `shader-replace` directory the same way `process.rs` does.
+/// Resolves the active `shader-replace` directory via the shared helper.
 pub fn resolve_shader_replace_dir(config: &Config, root: &Path) -> Option<PathBuf> {
-    if !config.paths.shader_replace.as_os_str().is_empty() {
-        return config.paths.shader_replace.is_dir().then(|| config.paths.shader_replace.clone());
-    }
-    [root.join("shader-replace")]
-        .into_iter()
-        .find(|p| p.is_dir())
+    crate::util::resolve_shader_replace_dir(config, root)
 }
 
 /// Audits `dir` for foreign shader-pack files (e.g. Victory/ReVictory or LarpCity packs

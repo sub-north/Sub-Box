@@ -1,0 +1,70 @@
+//! Shared filesystem, hashing, and path-resolution helpers for Sub-Box.
+
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context, Result, ensure};
+use sha2::{Digest, Sha256};
+
+use crate::config::Config;
+
+/// Computes a lowercase hex SHA-256 digest from `reader`, optionally enforcing
+/// a maximum byte count (`limit`).
+pub fn sha256_reader(mut reader: impl Read, limit: Option<u64>) -> Result<String> {
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = reader.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        if let Some(max_bytes) = limit {
+            ensure!(total <= max_bytes, "File exceeds the configured size limit");
+        }
+        hash.update(&buffer[..n]);
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+/// Computes a lowercase hex SHA-256 digest for `path` without a size cap.
+pub fn sha256_file(path: &Path) -> Result<String> {
+    let file = File::open(path).with_context(|| format!("Opening {}", path.display()))?;
+    sha256_reader(file, None).with_context(|| format!("Reading {}", path.display()))
+}
+
+/// Computes a lowercase hex SHA-256 digest for `path`, failing if the file
+/// exceeds `limit` bytes.
+pub fn sha256_file_limited(path: &Path, limit: u64) -> Result<String> {
+    let file = File::open(path).with_context(|| format!("Opening {}", path.display()))?;
+    sha256_reader(file, Some(limit)).with_context(|| format!("Reading {}", path.display()))
+}
+
+/// Resolves the active `shader-replace` directory if it exists on disk.
+///
+/// Respects an explicit `config.paths.shader_replace` override first, then
+/// falls back to `<runtime_root>/shader-replace`.
+pub fn resolve_shader_replace_dir(config: &Config, runtime_root: &Path) -> Option<PathBuf> {
+    if !config.paths.shader_replace.as_os_str().is_empty() {
+        return config
+            .paths
+            .shader_replace
+            .is_dir()
+            .then(|| config.paths.shader_replace.clone());
+    }
+    let candidate = runtime_root.join("shader-replace");
+    candidate.is_dir().then_some(candidate)
+}
+
+/// Returns the target `shader-replace` directory path even when it does not
+/// yet exist on disk.
+pub fn shader_replace_dir_or_default(runtime_root: &Path, override_dir: Option<&Path>) -> PathBuf {
+    match override_dir.filter(|path| !path.as_os_str().is_empty()) {
+        Some(dir) => dir.to_path_buf(),
+        None => runtime_root.join("shader-replace"),
+    }
+}

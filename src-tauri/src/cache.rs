@@ -93,20 +93,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
 }
 
 fn sha256_file(path: &Path, limit: u64) -> Result<String> {
-    let mut file = File::open(path).with_context(|| format!("Opening {}", path.display()))?;
-    let mut hash = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
-    let mut total = 0u64;
-    loop {
-        let n = file.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        total += n as u64;
-        ensure!(total <= limit, "File exceeds the scan size limit");
-        hash.update(&buffer[..n]);
-    }
-    Ok(format!("{:x}", hash.finalize()))
+    crate::util::sha256_file_limited(path, limit)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -494,15 +481,7 @@ pub fn fingerprint_dir(dir: &Path) -> Result<String> {
 }
 
 pub fn resolve_shader_replace_dir(config: &Config, runtime_root: &Path) -> Option<PathBuf> {
-    if !config.paths.shader_replace.as_os_str().is_empty() {
-        return config
-            .paths
-            .shader_replace
-            .is_dir()
-            .then(|| config.paths.shader_replace.clone());
-    }
-    let candidate = runtime_root.join("shader-replace");
-    candidate.is_dir().then_some(candidate)
+    crate::util::resolve_shader_replace_dir(config, runtime_root)
 }
 
 pub fn compute_cache_identity(base: &Path, config: &Config) -> CacheIdentity {

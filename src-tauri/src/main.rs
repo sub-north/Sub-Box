@@ -17,6 +17,7 @@ mod session;
 mod settings;
 mod snapshots;
 mod updater;
+mod util;
 
 use std::{
     fs,
@@ -320,11 +321,11 @@ async fn install_update(
     .map_err(|error| error.to_string())?
 }
 
-/// Community links the launcher may open. Only these fixed URLs are accepted.
+/// Launcher-only community links. Package/runtime links (PushFPS, Latewarp,
+/// Agility, DLSS, FSR, XeSS, Streamline, MFG, NR, SDL, DepotDownloader) live
+/// exclusively in `runtimes.rs` and are resolved via `runtimes::link_url`.
 const COMMUNITY_LINKS: &[(&str, &str)] = &[
     // Legal attribution links (GPL-3.0 upstream projects) and vendor pages.
-    ("pushfps-release", "https://github.com/DosukaSOL/PushFPS-Native/releases/tag/v1.3.0"),
-    ("pushfps-repo", "https://github.com/DosukaSOL/PushFPS-Native"),
     ("upstream-vodka", "https://github.com/skuza-oss/vodka"),
     ("upstream-tequila", "https://github.com/recompdev/tequila"),
     ("nvidia-driver", "https://www.nvidia.com/en-us/geforce/drivers/"),
@@ -333,37 +334,6 @@ const COMMUNITY_LINKS: &[(&str, &str)] = &[
         "vcredist-info",
         "https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist",
     ),
-    (
-        "source-agility",
-        "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
-    ),
-    ("source-sdl", "https://github.com/libsdl-org/SDL"),
-    ("source-dlss", "https://github.com/NVIDIA/DLSS/releases/tag/v310.9.16"),
-    ("source-dlss-int8", "https://github.com/sdli1995/dlssg_for_sm86"),
-    (
-        "source-fsr",
-        "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/tag/v2.4.0",
-    ),
-    ("source-xess", "https://github.com/intel/xess"),
-    ("source-streamline", "https://github.com/NVIDIA-RTX/Streamline"),
-    ("source-mfg", "https://github.com/dashdogy/MFG-Unlocker"),
-    (
-        "dlss-nr-release",
-        "https://github.com/ShyVortex/dlss-unlocked/releases/tag/NR-v0.10.11",
-    ),
-    (
-        "latewarp-release",
-        "https://github.com/skuza-oss/vodka-runtimes/releases/tag/latewarp-310.7",
-    ),
-    (
-        "nvidia-reflex2",
-        "https://www.nvidia.com/en-us/geforce/news/reflex-2-the-finals-pc-latency-optimization-guide/",
-    ),
-    (
-        "reflex2-framewarp",
-        "https://github.com/chasmlol/reflex2-framewarp-reshade",
-    ),
-    ("depotdownloader", "https://github.com/SteamRE/DepotDownloader"),
 ];
 
 /// The folder `tequila.exe` runs from (its runtimes, the MFG ini), or the
@@ -428,10 +398,13 @@ fn import_from_vodka(
 #[tauri::command]
 fn open_link(name: String) -> Reply<()> {
     reply((|| {
-        let url = COMMUNITY_LINKS
-            .iter()
-            .find(|(key, _)| *key == name)
-            .map(|(_, url)| *url)
+        let url = runtimes::link_url(&name)
+            .or_else(|| {
+                COMMUNITY_LINKS
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, url)| *url)
+            })
             .context("Unknown link")?;
         let explorer = std::env::var_os("WINDIR")
             .map(PathBuf::from)
@@ -584,9 +557,11 @@ mod tests {
             assert!(url.starts_with("https://"), "{key} must use HTTPS");
         }
         for key in runtimes::link_keys() {
+            let url = runtimes::link_url(key).expect("runtimes link key must resolve");
+            assert!(url.starts_with("https://"), "{key} must use HTTPS");
             assert!(
-                COMMUNITY_LINKS.iter().any(|(name, _)| *name == key),
-                "runtimes link {key} is missing from COMMUNITY_LINKS"
+                !COMMUNITY_LINKS.iter().any(|(name, _)| *name == key),
+                "runtimes link {key} is duplicated in COMMUNITY_LINKS"
             );
         }
         assert!(COMMUNITY_LINKS.iter().any(|(key, _)| *key == "vcredist-x64"));

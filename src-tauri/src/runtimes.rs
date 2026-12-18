@@ -1010,10 +1010,7 @@ fn bcpack_status(root: Option<&Path>) -> Status {
 }
 
 pub fn shader_pack_dir(root: &Path, override_dir: Option<&Path>) -> PathBuf {
-    match override_dir.filter(|path| !path.as_os_str().is_empty()) {
-        Some(dir) => dir.to_path_buf(),
-        None => root.join("shader-replace"),
-    }
+    crate::util::shader_replace_dir_or_default(root, override_dir)
 }
 
 pub fn list(root: Option<&Path>, shader_replace: Option<&Path>) -> Vec<Status> {
@@ -2054,6 +2051,22 @@ pub fn import_shader_pack(source_dir: &Path, dest_dir: &Path) -> Result<ShaderPa
         missing: audit.missing_files.len(),
         dir: dest_dir.to_string_lossy().into_owned(),
     })
+}
+
+/// Resolves an allowlisted runtime/component link URL directly from the
+/// canonical package metadata in `runtimes.rs` so URLs are never duplicated.
+pub fn link_url(key: &str) -> Option<&'static str> {
+    let ids = PACKAGES
+        .iter()
+        .map(|package| package.id)
+        .chain([LATEWARP_ID, SHADER_PACK_ID, BCPACK_ID]);
+    for id in ids {
+        let meta = meta_for(id);
+        if let Some(link) = meta.links.iter().find(|link| link.key == key) {
+            return Some(link.url);
+        }
+    }
+    None
 }
 
 #[cfg(test)]

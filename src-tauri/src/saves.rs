@@ -624,17 +624,7 @@ pub struct ExportOutcome {
 }
 
 fn sha256_file(path: &Path) -> Result<String> {
-    let mut file = File::open(path).with_context(|| format!("Opening {}", path.display()))?;
-    let mut hash = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        let n = file.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buffer[..n]);
-    }
-    Ok(format!("{:x}", hash.finalize()))
+    crate::util::sha256_file(path)
 }
 
 /// Exports the current saves to `<base>/save-profiles/<slug>-<stamp>.zip`

@@ -16,7 +16,6 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use tauri::State;
 use zip::ZipArchive;
 
@@ -121,25 +120,8 @@ fn same_path(a: &Path, b: &Path) -> bool {
     !a.as_os_str().is_empty() && normalize_path(a) == normalize_path(b)
 }
 
-fn sha256_reader(mut reader: impl Read, limit: u64) -> Result<String> {
-    let mut hash = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
-    let mut total = 0u64;
-    loop {
-        let n = reader.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        total += n as u64;
-        ensure!(total <= limit, "File exceeds the configured size limit");
-        hash.update(&buffer[..n]);
-    }
-    Ok(format!("{:x}", hash.finalize()))
-}
-
 fn sha256_file(path: &Path, limit: u64) -> Result<String> {
-    let file = File::open(path).with_context(|| format!("Opening {}", path.display()))?;
-    sha256_reader(file, limit).with_context(|| format!("Reading {}", path.display()))
+    crate::util::sha256_file_limited(path, limit)
 }
 
 fn is_pe_file(path: &Path) -> bool {
