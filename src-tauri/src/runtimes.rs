@@ -617,7 +617,7 @@ fn meta_for(id: &str) -> Meta {
             licence: "GNU GPL-3.0 (PushFPS Native)",
             redistribution: "Official GitHub release download; not bundled in the launcher source",
             links: LINKS_PUSHFPS,
-            note: Some("Included in all Sub-Box builds and the launcher Runtimes catalog: frame generation, native HDR and a live Ctrl+Shift+N settings menu (dxgi.dll beside the runtime exe). Single-player without anti-cheat only."),
+            note: Some("Native PushFPS layer included in all builds and the launcher: frame generation, native HDR and a live Ctrl+Shift+N settings menu (dxgi.dll beside the runtime exe). Single-player without anti-cheat only."),
             location: Some("dxgi.dll beside the runtime exe"),
             ..meta_base("framegen", "download")
         },
