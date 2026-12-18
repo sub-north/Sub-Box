@@ -90,6 +90,63 @@ select:disabled {
   opacity: 0.38;
 }
 
+/* UPG-L08: Named profiles bar & capability drift pill (black/deep-purple tokens) */
+.profiles-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  flex-wrap: wrap;
+}
+
+.profiles-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.profiles-select {
+  min-width: 180px;
+  max-width: 280px;
+  padding: 4px 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  font-size: 12.5px;
+}
+
+.profiles-select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.cap-pill {
+  background: transparent;
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.cap-pill:hover {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+}
+
+.cache-compat-bar {
+  margin-top: 10px;
+}
+
+.adapter-row .runtime-title-line {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,

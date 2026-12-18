@@ -33,6 +33,16 @@ import {
   type SegmentedOption,
 } from './controls'
 import {
+  createProfile,
+  deleteProfile,
+  exportProfile,
+  importProfileFromPath,
+  listProfiles,
+  renameProfile,
+  selectProfile,
+  type ProfileListResult,
+} from './profiles'
+import {
   applyThemeToDocument,
   buildThemeForPreset,
   contrastInkForHex,
@@ -58,6 +68,7 @@ import type {
   BuildState,
   BuildView,
   CacheCategory,
+  CacheCompatManifest,
   CacheInventory,
   CheckpointOutcome,
   ClearCacheOutcome,
@@ -66,6 +77,7 @@ import type {
   ImportSaveOutcome,
   RestoreSaveOutcome,
   RestoreSnapshotOutcome,
+  RuntimeCapabilityManifest,
   ApplyOutcome,
   EditableField,
   SaveEdit,
@@ -202,6 +214,12 @@ let cacheBusy = false
 let cacheSelected: string[] = []
 let cacheConfirm = false
 let cacheRequest = 0
+let cacheCompat: CacheCompatManifest | undefined
+let cacheCompatBusy = false
+let profileState: ProfileListResult = { activeId: null, profiles: [] }
+let profileBusy = false
+let capabilityManifest: RuntimeCapabilityManifest | undefined
+let capabilityBusy = false
 let backupState: SaveState | undefined
 let backupError: string | undefined
 let backupBusy = false
@@ -2637,9 +2655,131 @@ function drawSettingsTabContent(): void {
     ${sections || `<div class="empty-state">No advanced settings match “${esc(search.trim())}”.</div>`}`
 }
 
+function renderCapabilityBadge(): string {
+  const cap = capabilityManifest
+  if (!cap) {
+    return `<button type="button" class="sync-pill cap-pill" data-action="refresh-capabilities" title="Check runtime capability manifest and config drift"><span class="dot hollow"></span><span>Capabilities</span></button>`
+  }
+  const warns = cap.driftFindings.filter(f => f.severity === 'warn')
+  const dotClass = cap.status === 'aligned' ? 'ok' : cap.status === 'drift' ? 'warn' : 'danger'
+  const label = cap.status === 'aligned' ? 'Aligned' : cap.status === 'drift' ? `Drift (${warns.length})` : 'Runtime missing'
+  const title = cap.driftFindings.length
+    ? cap.driftFindings.map(f => `[${f.code}] ${f.message}`).join('\n')
+    : `${cap.runtimeFamily} · ${cap.supportedSettingsKeys.length} settings · ${cap.managedEnvVars.length} LARP_* vars`
+  return `<button type="button" class="sync-pill cap-pill" data-action="refresh-capabilities" title="${esc(title)}"><span class="dot ${dotClass}"></span><span>${esc(label)}</span></button>`
+}
+
+function renderProfilesBar(): string {
+  const active = profileState.profiles.find(p => p.id === profileState.activeId)
+  const options = profileState.profiles.length
+    ? profileState.profiles
+        .map(p => `<option value="${esc(p.id)}"${p.active ? ' selected' : ''}>${esc(p.name)} (${p.settingCount})</option>`)
+        .join('')
+    : '<option value="">No saved profiles</option>'
+  return `
+    <div class="profiles-bar" aria-label="Named settings profiles">
+      <span class="profiles-label">Profile</span>
+      <select class="profiles-select" id="profile-select"${!profileState.profiles.length || profileBusy ? ' disabled' : ''}>${options}</select>
+      <button type="button" class="btn sm" data-action="profile-create"${profileBusy ? ' disabled' : ''}>New</button>
+      <button type="button" class="btn sm" data-action="profile-rename"${!active || profileBusy ? ' disabled' : ''}>Rename</button>
+      <button type="button" class="btn sm" data-action="profile-export"${!active || profileBusy ? ' disabled' : ''}>Export</button>
+      <button type="button" class="btn sm" data-action="profile-import"${profileBusy ? ' disabled' : ''}>Import</button>
+      <button type="button" class="btn sm quiet" data-action="profile-delete"${!active || profileBusy ? ' disabled' : ''}>Delete</button>
+    </div>`
+}
+
+async function refreshProfiles(rerender = true): Promise<void> {
+  try {
+    profileState = await listProfiles()
+    if (rerender && tab === 'Settings') renderPane()
+  } catch (error) {
+    setNotice(error, true)
+  }
+}
+
+async function refreshCapabilities(rerender = true): Promise<void> {
+  if (capabilityBusy) return
+  capabilityBusy = true
+  try {
+    capabilityManifest = await invoke<RuntimeCapabilityManifest>('runtime_capabilities', { config })
+    if (rerender && tab === 'Settings') renderPane()
+  } catch (error) {
+    setNotice(error, true)
+  } finally {
+    capabilityBusy = false
+  }
+}
+
+async function verifyCacheCompat(): Promise<void> {
+  if (cacheCompatBusy) return
+  cacheCompatBusy = true
+  if (tab === 'Cache') renderPane()
+  try {
+    cacheCompat = await invoke<CacheCompatManifest>('verify_cache_integrity', { config })
+  } catch (error) {
+    setNotice(error, true)
+  } finally {
+    cacheCompatBusy = false
+    if (tab === 'Cache') renderPane()
+  }
+}
+
+function renderCacheCompatCard(): string {
+  const compat = cacheCompat
+  const badgeClass =
+    compat?.status === 'compatible' ? 'setup-tag-ok' : compat?.status === 'rebuildRecommended' ? 'setup-tag-warn' : ''
+  const badgeText =
+    compat?.status === 'compatible'
+      ? 'Compatible'
+      : compat?.status === 'rebuildRecommended'
+        ? 'Rebuild recommended'
+        : compat
+          ? 'Unknown'
+          : 'Not verified'
+  return `
+    <section class="runtimes-header-bar cache-compat-bar">
+      <div class="runtimes-summary">
+        <div class="runtimes-summary-top">
+          <span class="card-title">Cache compatibility manifest</span>
+          <span class="setup-tag ${badgeClass}">${esc(badgeText)}</span>
+        </div>
+        <div class="runtimes-dir">
+          <span class="runtimes-dir-text">${esc(compat?.recommendation ?? 'Read-only SHA-256 check of runtime exe, D3D12Core.dll, and shader-replace fingerprint. Never runs external scripts.')}</span>
+        </div>
+      </div>
+      <div class="runtimes-top-actions">
+        <button type="button" class="btn sm" data-action="cache-verify-compat"${cacheCompatBusy ? ' disabled' : ''}>${cacheCompatBusy ? 'Verifying…' : 'Verify integrity'}</button>
+      </div>
+    </section>`
+}
+
+function renderAdapterDriversCard(): string {
+  const adapters = hardware?.adapters ?? []
+  if (!adapters.length) return ''
+  const rows = adapters
+    .map(a => {
+      const vramGb = (a.vramBytes / (1024 ** 3)).toFixed(1)
+      const drv = a.nvidiaVersion ?? a.driverVersion ?? 'unknown'
+      return `<article class="runtime-row adapter-row">
+        <div class="runtime-info">
+          <div class="runtime-title-line">
+            <span class="dot ${a.vendor === 'NVIDIA' ? 'ok' : 'warn'}"></span>
+            <h2 class="runtime-title">${esc(a.name)}</h2>
+            <span class="runtime-folder-tag">${esc(a.vendor)} · ${vramGb} GB VRAM</span>
+            <span class="setup-tag">Driver ${esc(drv)}</span>
+          </div>
+          ${a.driverVersion && a.nvidiaVersion ? `<p class="runtime-files-note">UMD ${esc(a.driverVersion)} · NVIDIA ${esc(a.nvidiaVersion)}</p>` : ''}
+        </div>
+      </article>`
+    })
+    .join('')
+  return `<section class="card" aria-label="Display adapters and driver versions">${rows}</section>`
+}
+
 function renderSettings(): string {
   return `
     <div class="settings-shell">
+      ${renderProfilesBar()}
       <div class="tabs-row">
         <div class="underline-tabs" role="tablist" aria-label="Settings categories">
           ${settingsTabs
@@ -2649,6 +2789,7 @@ function renderSettings(): string {
             .join('')}
         </div>
         <div class="settings-header-right">
+          ${renderCapabilityBadge()}
           <span class="sync-pill" id="settings-sync-pill"><span class="dot ok"></span><span>Auto-saved</span></span>
           <button type="button" class="link-btn quiet" id="reset-tab-btn" data-action="reset-tab">
             ${icons.revert}<span>Reset tab</span>
@@ -3858,6 +3999,8 @@ function renderCache(): string {
         </div>
       </section>
       <section class="card" aria-label="Warm manifests">${manifestHtml}</section>
+
+      ${renderCacheCompatCard()}
 
       <section class="runtimes-header-bar">
         <div class="runtimes-summary">
@@ -5813,6 +5956,7 @@ function renderSetup(): string {
         </div>
       </section>
       <section class="card" aria-label="PC checks">${list}</section>
+      ${renderAdapterDriversCard()}
       ${renderVodkaMigration()}
       ${renderSaves()}
       ${renderSaveBackups()}
@@ -5999,6 +6143,112 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'cache-refresh':
       await refreshCache()
       break
+    case 'cache-verify-compat':
+      await verifyCacheCompat()
+      break
+    case 'refresh-capabilities':
+      await refreshCapabilities()
+      break
+    case 'profile-create': {
+      const name = window.prompt('New profile name (max 40 chars):')
+      if (!name?.trim()) break
+      profileBusy = true
+      try {
+        profileState = await createProfile(name.trim(), config)
+        setNotice(`Saved profile "${name.trim()}"`)
+      } catch (error) {
+        setNotice(error, true)
+      } finally {
+        profileBusy = false
+        if (tab === 'Settings') renderPane()
+      }
+      break
+    }
+    case 'profile-rename': {
+      const active = profileState.profiles.find(p => p.id === profileState.activeId)
+      if (!active) break
+      const name = window.prompt('Rename profile:', active.name)
+      if (!name?.trim() || name.trim() === active.name) break
+      profileBusy = true
+      try {
+        profileState = await renameProfile(active.id, name.trim())
+        setNotice(`Renamed profile to "${name.trim()}"`)
+      } catch (error) {
+        setNotice(error, true)
+      } finally {
+        profileBusy = false
+        if (tab === 'Settings') renderPane()
+      }
+      break
+    }
+    case 'profile-delete': {
+      const active = profileState.profiles.find(p => p.id === profileState.activeId)
+      if (!active) break
+      if (!window.confirm(`Delete profile "${active.name}"?`)) break
+      profileBusy = true
+      try {
+        profileState = await deleteProfile(active.id)
+        setNotice(`Deleted profile "${active.name}"`)
+      } catch (error) {
+        setNotice(error, true)
+      } finally {
+        profileBusy = false
+        if (tab === 'Settings') renderPane()
+      }
+      break
+    }
+    case 'profile-export': {
+      const active = profileState.profiles.find(p => p.id === profileState.activeId)
+      if (!active) break
+      try {
+        const json = await exportProfile(active.id)
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(json)
+          setNotice(`Exported "${active.name}" JSON to clipboard (${json.length} bytes, local paths & DLC stripped).`)
+        } else {
+          setNotice(`Exported "${active.name}" JSON (${json.length} bytes).`)
+        }
+      } catch (error) {
+        setNotice(error, true)
+      }
+      break
+    }
+    case 'profile-import': {
+      try {
+        const picked = await open({
+          multiple: false,
+          filters: [{ name: 'Sub-Box profile JSON', extensions: ['json'] }],
+        })
+        if (typeof picked !== 'string' || !picked) break
+        profileBusy = true
+        profileState = await importProfileFromPath(picked)
+        setNotice('Imported profile (256 KiB cap verified; local paths & DLC isolated).')
+      } catch (error) {
+        setNotice(error, true)
+      } finally {
+        profileBusy = false
+        if (tab === 'Settings') renderPane()
+      }
+      break
+    }
+    case 'profile-select': {
+      const select = el('profile-select') as HTMLSelectElement | null
+      const nextId = select?.value
+      if (!nextId || nextId === profileState.activeId) break
+      profileBusy = true
+      try {
+        const result = await selectProfile(nextId, config)
+        config = result.config
+        profileState = await listProfiles()
+        setNotice(`Switched to profile "${result.name}" (local paths & DLC preserved).`)
+      } catch (error) {
+        setNotice(error, true)
+      } finally {
+        profileBusy = false
+        if (tab === 'Settings') renderPane()
+      }
+      break
+    }
     case 'cache-select-clearable':
       if (!cacheInventory) break
       cacheSelected = cacheInventory.categories.filter(cat => cat.clearable && cat.exists).map(cat => cat.id)
@@ -6963,6 +7213,24 @@ function wireEvents(): void {
 
   app.addEventListener('change', event => {
     const target = event.target as HTMLInputElement | HTMLSelectElement
+    if (target.id === 'profile-select') {
+      const nextId = target.value
+      if (nextId && nextId !== profileState.activeId && !profileBusy) {
+        profileBusy = true
+        void selectProfile(nextId, config)
+          .then(async result => {
+            config = result.config
+            profileState = await listProfiles()
+            setNotice(`Switched to profile "${result.name}" (local paths & DLC preserved).`)
+          })
+          .catch(error => setNotice(error, true))
+          .finally(() => {
+            profileBusy = false
+            if (tab === 'Settings') renderPane()
+          })
+      }
+      return
+    }
     if (target.dataset.path) {
       void changePath(target.dataset.path as keyof Paths | 'mfgUnlocker', target.value.trim())
     } else if (target.dataset.modToggle) {
@@ -7569,11 +7837,15 @@ async function main(): Promise<void> {
         updateQuickGraphics()
       } else if (tab === 'Settings' && settingsTab === 'upscaling') {
         drawSettingsTabContent()
+      } else if (tab === 'Setup') {
+        renderPane()
       }
       const meta = el('topbar-meta')
       if (meta && tab === 'Play') meta.textContent = getTopbarSubtitle()
     })
     .catch(error => setNotice(error, true))
+  void refreshProfiles(false)
+  void refreshCapabilities(false)
 }
 
 void main().catch(error => setNotice(error, true))

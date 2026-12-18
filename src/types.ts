@@ -227,11 +227,22 @@ export interface UpdateProgress {
   total: number | null
 }
 
+export interface AdapterInfo {
+  index: number
+  name: string
+  vendorId: number
+  vendor: 'NVIDIA' | 'AMD' | 'Intel' | 'Other' | string
+  vramBytes: number
+  driverVersion: string | null
+  nvidiaVersion: string | null
+}
+
 export interface Hardware {
   gpu: string | null
   vramBytes: number | null
   logicalCores: number
   os: string
+  adapters?: AdapterInfo[]
 }
 
 export interface ProcessStatus {
@@ -666,4 +677,68 @@ export interface RestoreSnapshotOutcome {
   settingsWritten: boolean
   warnings: string[]
   buildName: string
+}
+
+/* Runtime capability manifest & drift check (src-tauri/src/capabilities.rs) */
+export interface DriftFinding {
+  severity: 'info' | 'warn' | string
+  code: string
+  message: string
+  remediation: string
+}
+
+export interface RuntimeCapabilityManifest {
+  runtimePresent: boolean
+  exeName: string | null
+  runtimeFamily: string
+  buildId: string | null
+  buildName: string | null
+  supportedPrepareModes: string[]
+  managedEnvVars: string[]
+  supportedSettingsKeys: string[]
+  gpuUploadHeapCapable: boolean | null
+  rebarNote: string
+  status: 'aligned' | 'drift' | 'missing' | string
+  driftFindings: DriftFinding[]
+}
+
+/* Shader cache compatibility manifest (src-tauri/src/cache.rs) */
+export type CacheCompatStatus = 'compatible' | 'rebuildRecommended' | 'unknown'
+
+export interface CacheCompatManifest {
+  status: CacheCompatStatus
+  runtimeExeSha256: string | null
+  d3d12coreSha256: string | null
+  shaderReplaceFingerprint: string | null
+  launcherFingerprint: string | null
+  stampedFingerprint: string | null
+  translatorPsoNote: string
+  cachePresent: boolean
+  tempFilesFound: number
+  recommendation: string
+}
+
+/* Read-only save isolation audit (src-tauri/src/saves.rs) */
+export interface ForeignSaveLocation {
+  id: string
+  label: string
+  path: string
+  exists: boolean
+  fileCount: number
+  overlapsDataDir: boolean
+}
+
+export interface SaveIsolationAudit {
+  dataDir: string
+  isolated: boolean
+  summary: string
+  findings: ForeignSaveLocation[]
+}
+
+/* Dependency safety metadata (src-tauri/src/runtimes.rs & updater.rs) */
+export interface PackageSafetyMeta {
+  termsKey: string
+  brokenVersions: string[]
+  supersededVersions: string[]
+  clearOnVersionChange: boolean
 }
