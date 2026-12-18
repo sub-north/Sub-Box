@@ -11,6 +11,7 @@ mod pcsetup;
 mod presets;
 mod process;
 mod runtimes;
+mod save_studio;
 mod saves;
 mod session;
 mod settings;
@@ -500,6 +501,7 @@ fn main() {
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::CloseRequested { .. }) {
                 let _ = window.state::<Launcher>().runner.stop();
+                let _ = save_studio::save_editor_stop();
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -556,6 +558,9 @@ fn main() {
             saves::restore_save_checkpoint,
             saves::export_save_profile,
             saves::import_save_profile,
+            save_studio::save_slots_state,
+            save_studio::save_editor_start,
+            save_studio::save_editor_stop,
             snapshots::list_build_snapshots,
             snapshots::capture_build_snapshot,
             snapshots::restore_build_snapshot,

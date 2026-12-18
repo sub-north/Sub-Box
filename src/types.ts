@@ -1,5 +1,5 @@
 export type Values = Record<string, string>
-export type Tab = 'Play' | 'Builds' | 'Setup' | 'Settings' | 'Runtimes' | 'Cache' | 'Mods' | 'Console'
+export type Tab = 'Play' | 'Builds' | 'Setup' | 'Settings' | 'Runtimes' | 'Cache' | 'Mods' | 'Saves' | 'Console'
 
 /** A .dll or .asi in the mods folder, as `src-tauri/src/mods.rs` sends it. */
 export interface ModRow {
@@ -585,6 +585,35 @@ export interface ImportSaveOutcome {
   checkpoint: SaveCheckpoint
   archiveSha256: string
   state: SaveState
+}
+
+/* Save Studio: live save slots and embedded Save Editor (src-tauri/src/saves.rs) */
+export type SaveSlotKind = 'manual' | 'autosave' | 'player' | 'settings' | 'other'
+
+export interface SaveSlotRow {
+  container: string
+  slot: string
+  kind: SaveSlotKind
+  title: string
+  savedAt: number
+  completion: number
+  version: number
+  headerChecksumOk: boolean
+  encrypted: boolean
+  size: number
+}
+
+export interface SaveSlotsState {
+  slots: SaveSlotRow[]
+  savesDir: string
+  savesExists: boolean
+  warnings: string[]
+}
+
+export interface SaveEditorSession {
+  url: string
+  port: number
+  running: boolean
 }
 
 

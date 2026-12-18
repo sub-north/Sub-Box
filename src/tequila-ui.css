@@ -1523,3 +1523,59 @@
     padding: 0 10px;
   }
 }
+
+/* ---------------------------------------------------------------------------
+ * Save Studio
+ * ------------------------------------------------------------------------ */
+
+.save-slot-row .runtime-title-line .save-slot-id {
+  letter-spacing: 0.02em;
+}
+
+.save-slot-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.save-slot-checksum {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.save-slot-checksum.is-ok {
+  color: var(--ok);
+}
+
+.save-slot-checksum.is-bad {
+  color: var(--warn);
+}
+
+.save-slot-encrypted {
+  color: var(--accent);
+}
+
+.save-editor-frame {
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+
+.save-editor-frame iframe {
+  display: block;
+  width: 100%;
+  height: 640px;
+  border: 0;
+  background: var(--surface);
+}
+
+.save-editor-error {
+  color: var(--warn);
+}

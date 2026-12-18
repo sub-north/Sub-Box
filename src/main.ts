@@ -66,6 +66,9 @@ import type {
   ImportSaveOutcome,
   RestoreSaveOutcome,
   RestoreSnapshotOutcome,
+  SaveEditorSession,
+  SaveSlotsState,
+  SaveSlotRow,
   SaveState,
   Definition,
   Hardware,
@@ -116,6 +119,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'Runtimes', label: 'Runtimes', icon: icons.runtimes },
   { id: 'Cache', label: 'Shaders', icon: icons.shaders },
   { id: 'Mods', label: 'Mods', icon: icons.mods },
+  { id: 'Saves', label: 'Saves', icon: icons.saves },
   { id: 'Console', label: 'Console', icon: icons.console },
 ]
 
@@ -200,6 +204,12 @@ let backupBusy = false
 let backupLabel = ''
 let backupConfirm: string | null = null
 let backupRequest = 0
+let saveStudio: SaveSlotsState | undefined
+let saveStudioError: string | undefined
+let saveStudioRequest = 0
+let saveEditor: { url: string; running: boolean } | undefined
+let saveEditorBusy = false
+let saveEditorError: string | undefined
 /** A picked file that would replace an installed mod, waiting for confirmation. */
 let modReplace: string | undefined
 let settingsRequest = 0
@@ -756,6 +766,7 @@ function ingestLogMetrics(line: LogLine): void {
 function getPageTitleHtml(): string {
   if (tab === 'Setup') return 'PC <b>Setup</b>'
   if (tab === 'Cache') return 'Shaders &amp; <b>cache</b>'
+  if (tab === 'Saves') return 'Save <b>Studio</b>'
   if (tab !== 'Play') return esc(tab)
   if (process?.active && process.kind === 'play') return 'Playing <b>GTA VI</b>'
   if (process?.active && process.kind === 'shaders') return 'Preparing <b>shaders</b>'
@@ -788,6 +799,13 @@ function getTopbarSubtitle(): string {
         : 'Shader translations, pipeline blobs and warm-manifest readiness'
     case 'Mods':
       return 'Add, order and switch off the mods loaded with the game.'
+    case 'Saves': {
+      if (saveStudioError) return 'Save Studio could not read the saves folder.'
+      if (!saveStudio) return 'Inspect save slots, use the Save Editor, and manage checkpoints and profiles.'
+      const count = saveStudio.slots.length
+      if (!saveStudio.savesExists) return `No saves folder at ${saveStudio.savesDir}`
+      return `${count} save slot${count === 1 ? '' : 's'} in ${saveStudio.savesDir}`
+    }
     case 'Console':
       return `${logLines.length.toLocaleString()} lines captured`
   }
@@ -3886,12 +3904,13 @@ function backupKindLabel(kind: string): string {
   }
 }
 
-function renderSaveBackups(): string {
+function renderSaveBackups(options: { embedded?: boolean } = {}): string {
+  const embedded = Boolean(options.embedded)
   const state = backupState
   const busy = backupBusy || isBusyProcess() || runtimeBusy
   const hasLive = Boolean(state?.savesExists && state.currentFiles > 0)
   const warningHtml = [
-    ...(state?.warnings ?? []),
+    ...(state?.warnings ?? []).filter(w => !embedded || !saveStudio?.warnings?.includes(w)),
     ...(backupError ? [`Last backup action failed: ${backupError}`] : []),
   ]
   const checkpoints = state?.checkpoints ?? []
@@ -3954,20 +3973,24 @@ function renderSaveBackups(): string {
     <section class="runtimes-header-bar" id="save-backups-section">
       <div class="runtimes-summary">
         <div class="runtimes-summary-top">
-          <span class="card-title">Save checkpoints &amp; backups</span>
+          <span class="card-title">${embedded ? 'Checkpoints &amp; backups' : 'Save checkpoints &amp; backups'}</span>
           <span class="readiness-pill"><span class="dot ${hasLive ? 'ok' : 'warn'}"></span><span>${state ? (hasLive ? `${state.currentFiles} live file(s) · ${state.currentSlots} slot(s)` : 'No live saves found') : 'Reading…'}</span></span>
         </div>
         <div class="runtimes-dir">
           <span class="runtimes-dir-text" title="${esc(state?.savesDir ?? '')}">${state ? (state.savesDir ? `Live saves: ${esc(state.savesDir)} · ${formatBytes(state.currentBytes)}` : 'Data Directory not set') : ''}</span>
         </div>
       </div>
-      <div class="runtimes-top-actions">
+      ${
+        embedded
+          ? ''
+          : `<div class="runtimes-top-actions">
         <input class="input backup-label-input" id="backup-label" data-backup-label="true" placeholder="Label (optional)" value="${esc(backupLabel)}" maxlength="80" aria-label="Checkpoint or export label">
         <button type="button" class="btn sm primary" data-action="saves-backup-create"${busy || !hasLive ? ' disabled' : ''}>${icons.download}<span>Backup now</span></button>
         <button type="button" class="btn sm" data-action="saves-export"${busy || !hasLive ? ' disabled' : ''} title="Export live saves as a .zip save-profile archive">Export profile</button>
         <button type="button" class="btn sm" data-action="saves-import"${busy ? ' disabled' : ''} title="Import a save-profile archive as a new checkpoint">Import profile…</button>
         <button type="button" class="btn sm" data-action="saves-backup-refresh"${backupBusy ? ' disabled' : ''}>${icons.refresh}<span>Recheck</span></button>
-      </div>
+      </div>`
+      }
     </section>
     ${renderModsCallout(
       'Saves are never deleted automatically.',
@@ -3993,7 +4016,182 @@ async function refreshBackupState(rerender = true): Promise<void> {
     if (request !== backupRequest) return
     backupError = String(error)
   }
-  if (rerender && tab === 'Setup') renderPane()
+  if (rerender && (tab === 'Setup' || tab === 'Saves')) renderPane()
+}
+
+async function refreshSaveStudio(rerender = true): Promise<void> {
+  const request = ++saveStudioRequest
+  try {
+    const next = await invoke<SaveSlotsState>('save_slots_state', { config })
+    if (request !== saveStudioRequest) return
+    saveStudio = next
+    saveStudioError = undefined
+  } catch (error) {
+    if (request !== saveStudioRequest) return
+    saveStudioError = String(error)
+  }
+  if (rerender && tab === 'Saves') renderPane()
+}
+
+/* ============================================================================
+ * Save Studio: live save slots, Save Editor and backups
+ * ============================================================================ */
+
+function saveSlotKindLabel(kind: SaveSlotRow['kind']): string {
+  switch (kind) {
+    case 'manual':
+      return 'Manual'
+    case 'autosave':
+      return 'Autosave'
+    case 'player':
+      return 'Player'
+    case 'settings':
+      return 'Settings'
+    default:
+      return 'Other'
+  }
+}
+
+function saveSlotKindTagClass(kind: SaveSlotRow['kind']): string {
+  switch (kind) {
+    case 'manual':
+      return 'setup-tag-ok'
+    case 'autosave':
+      return 'setup-tag-warn'
+    default:
+      return ''
+  }
+}
+
+function renderSaveSlotRow(row: SaveSlotRow): string {
+  const title = row.title?.trim() || row.slot || 'Untitled save'
+  const saved = row.savedAt ? formatBuildTime(row.savedAt) : '—'
+  const completion = Number.isFinite(row.completion) ? `${row.completion.toFixed(1)}%` : '—'
+  const checksum = row.headerChecksumOk ? 'OK' : 'Mismatch'
+  const checksumClass = row.headerChecksumOk ? 'is-ok' : 'is-bad'
+  const kind = saveSlotKindLabel(row.kind)
+  return `
+    <article class="runtime-row save-slot-row">
+      <div class="runtime-info">
+        <div class="runtime-title-line">
+          <span class="dot ${row.headerChecksumOk ? 'ok' : 'warn'}"></span>
+          <h2 class="runtime-title">${esc(title)}</h2>
+          <span class="runtime-tag save-slot-id">${esc(row.slot)}</span>
+          <span class="runtime-tag ${saveSlotKindTagClass(row.kind)}">${esc(kind)}</span>
+          ${row.encrypted ? '<span class="runtime-tag save-slot-encrypted">Encrypted</span>' : ''}
+        </div>
+        <p class="runtime-detail">Saved ${esc(saved)} · Completion ${completion} · v${row.version} · ${formatBytes(row.size)}</p>
+        <p class="runtime-files-note">Container ${esc(row.container)} · Header checksum ${row.headerChecksumOk ? 'OK' : 'Mismatch'}</p>
+      </div>
+      <div class="save-slot-meta">
+        <span class="save-slot-checksum ${checksumClass}"><span class="dot ${row.headerChecksumOk ? 'ok' : 'warn'}"></span>${checksum}</span>
+        <span class="runtime-folder-tag">${formatBytes(row.size)}</span>
+      </div>
+    </article>`
+}
+
+function renderSaveEditorCard(): string {
+  const running = Boolean(saveEditor?.running)
+  const url = saveEditor?.url ?? ''
+  return `
+    <section class="runtimes-header-bar save-editor-head" aria-label="Save Editor">
+      <div class="runtimes-summary">
+        <div class="runtimes-summary-top">
+          <span class="card-title">Save Editor</span>
+          <span class="readiness-pill"><span class="dot ${running ? 'ok' : 'hollow'}"></span><span>${saveEditorBusy ? (running ? 'Stopping…' : 'Starting…') : running ? 'Running' : 'Stopped'}</span></span>
+        </div>
+        <div class="runtimes-dir">
+          <span class="runtimes-dir-text" title="${esc(url)}">${running ? esc(url) : 'Local save slot editor. Nothing starts until you press Open Save Editor; close the game before editing saves.'}</span>
+        </div>
+      </div>
+      <div class="runtimes-top-actions">
+        ${
+          running
+            ? `<a class="btn sm" href="${esc(url)}" target="_blank" rel="noopener">${icons.arrowRight}<span>Open in browser</span></a>
+               <button type="button" class="btn sm" data-action="save-editor-stop"${saveEditorBusy ? ' disabled' : ''}>${icons.stop}<span>Stop editor</span></button>`
+            : `<button type="button" class="btn sm primary" data-action="save-editor-start"${saveEditorBusy ? ' disabled' : ''}>${icons.spark}<span>${saveEditorBusy ? 'Starting…' : 'Open Save Editor'}</span></button>`
+        }
+      </div>
+    </section>
+    ${saveEditorError ? `<div class="callout cache-warnings save-editor-error" role="alert"><div class="callout-body"><span class="callout-icon">${icons.info}</span><div class="callout-text">${esc(saveEditorError)}</div></div></div>` : ''}
+    <section class="card save-editor-card" aria-label="Save Editor">
+      ${
+        running
+          ? `<div class="save-editor-frame"><iframe src="${esc(url)}" title="Save Editor" width="100%" height="640" frameborder="0" allow="clipboard-read; clipboard-write"></iframe></div>`
+          : '<div class="empty-state">The Save Editor opens here as an embedded local page. Start it when you want to inspect or edit save slots.</div>'
+      }
+    </section>`
+}
+
+function renderSaveStudio(): string {
+  const studio = saveStudio
+  const slots = studio?.slots ?? []
+  const busy = backupBusy || isBusyProcess() || runtimeBusy
+  const hasLive = backupState
+    ? Boolean(backupState.savesExists && backupState.currentFiles > 0)
+    : Boolean(studio?.savesExists && slots.length > 0)
+  const dir = studio?.savesDir ?? backupState?.savesDir ?? ''
+  const summary = saveStudioError
+    ? 'Saves unavailable'
+    : !studio
+      ? 'Reading save slots…'
+      : slots.length
+        ? `${slots.length} slot${slots.length === 1 ? '' : 's'}`
+        : 'No live saves'
+  const warnings = [...(studio?.warnings ?? [])]
+  const errorHtml = saveStudioError
+    ? renderModsCallout('Could not read save slots.', esc(saveStudioError))
+    : ''
+
+  let overview: string
+  if (saveStudioError) {
+    overview = '<div class="empty-state">No save slots loaded.</div>'
+  } else if (!studio) {
+    overview = '<div class="empty-state">Reading save slots…</div>'
+  } else if (!studio.savesExists) {
+    overview = `<div class="empty-state">No live saves folder found${studio.savesDir ? ` at ${esc(studio.savesDir)}` : ''}. Start the game and create a save, or import a save profile below.</div>`
+  } else if (slots.length === 0) {
+    overview = '<div class="empty-state">The saves folder exists but no save slots were found yet.</div>'
+  } else {
+    overview = slots.map(renderSaveSlotRow).join('')
+  }
+
+  return `
+    <div class="runtimes-stack save-studio">
+      <section class="runtimes-header-bar">
+        <div class="runtimes-summary">
+          <div class="runtimes-summary-top">
+            <span class="card-title">Save Studio</span>
+            <span class="readiness-pill"><span class="dot ${studioErrorDot(saveStudioError, studio, slots.length)}"></span><span>${summary}</span></span>
+          </div>
+          <div class="runtimes-dir">
+            <span class="runtimes-dir-text" title="${esc(dir)}">${dir ? `Saves folder: ${esc(dir)}` : 'Data Directory not set'}</span>
+          </div>
+        </div>
+        <div class="runtimes-top-actions">
+          <input class="input backup-label-input" id="backup-label" data-backup-label="true" placeholder="Label (optional)" value="${esc(backupLabel)}" maxlength="80" aria-label="Checkpoint or export label">
+          <button type="button" class="btn sm primary" data-action="saves-backup-create"${busy || !hasLive ? ' disabled' : ''}>${icons.download}<span>Backup now</span></button>
+          <button type="button" class="btn sm" data-action="saves-export"${busy || !hasLive ? ' disabled' : ''} title="Export live saves as a .zip save-profile archive">Export profile</button>
+          <button type="button" class="btn sm" data-action="saves-import"${busy ? ' disabled' : ''} title="Import a save-profile archive as a new checkpoint">Import profile…</button>
+          <button type="button" class="btn sm" data-action="saves-studio-refresh"${backupBusy ? ' disabled' : ''}>${icons.refresh}<span>Recheck</span></button>
+        </div>
+      </section>
+      ${errorHtml}
+      ${
+        warnings.length
+          ? `<div class="callout cache-warnings" role="note"><div class="callout-body"><span class="callout-icon">${icons.info}</span><div class="callout-text"><ul class="cache-warn-list">${warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div></div></div>`
+          : ''
+      }
+      <section class="card" aria-label="Save slots">${overview}</section>
+      ${renderSaveEditorCard()}
+      ${renderSaveBackups({ embedded: true })}
+    </div>`
+}
+
+function studioErrorDot(error: string | undefined, studio: SaveSlotsState | undefined, slotCount: number): string {
+  if (error) return 'warn'
+  if (!studio) return 'hollow'
+  return studio.savesExists && slotCount > 0 ? 'ok' : 'warn'
 }
 
 /* ============================================================================
@@ -4031,6 +4229,9 @@ function renderPane(): void {
       break
     case 'Mods':
       pane.innerHTML = renderMods()
+      break
+    case 'Saves':
+      pane.innerHTML = renderSaveStudio()
       break
     case 'Console':
       pane.innerHTML = renderConsole()
@@ -4152,6 +4353,8 @@ async function changePath(key: keyof Paths | 'mfgUnlocker', value: string): Prom
       if (previous) {
         setNotice(`Data folder changed. Existing saves in "${previous}" were not moved — use PC Setup → Import Saves if you want to copy them here.`)
       }
+      void refreshBackupState(false)
+      void refreshSaveStudio(false)
     }
     if (key === 'bindings' || key === 'gameDir') {
       bindingsState = undefined
@@ -5328,6 +5531,10 @@ function selectTab(next: Tab, focus = false): void {
       modReplace = undefined
       void refreshMods()
     }
+    if (tab === 'Saves') {
+      void refreshSaveStudio()
+      void refreshBackupState(false)
+    }
   }
   if (focus) el('tab-' + next)?.focus()
 }
@@ -5542,14 +5749,58 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       }
       break
     case 'saves-backup-refresh':
-      await refreshBackupState()
+      await Promise.all([refreshBackupState(false), refreshSaveStudio(false)])
+      if (tab === 'Setup' || tab === 'Saves') renderPane()
       break
+    case 'saves-studio-refresh':
+      await Promise.all([refreshSaveStudio(false), refreshBackupState(false)])
+      if (tab === 'Setup' || tab === 'Saves') renderPane()
+      break
+    case 'save-editor-start': {
+      if (saveEditorBusy) break
+      saveEditorBusy = true
+      saveEditorError = undefined
+      if (tab === 'Saves') renderPane()
+      try {
+        const session = await invoke<SaveEditorSession>('save_editor_start', { config })
+        saveEditor = { url: session.url, running: session.running }
+        setNotice('Save Editor started.')
+      } catch (error) {
+        saveEditor = undefined
+        saveEditorError = String(error)
+        setNotice(error, true)
+      } finally {
+        saveEditorBusy = false
+        if (tab === 'Saves') renderPane()
+        updateChrome()
+      }
+      break
+    }
+    case 'save-editor-stop': {
+      if (saveEditorBusy) break
+      saveEditorBusy = true
+      saveEditorError = undefined
+      if (tab === 'Saves') renderPane()
+      try {
+        await invoke<boolean>('save_editor_stop')
+        saveEditor = undefined
+        setNotice('Save Editor stopped.')
+      } catch (error) {
+        saveEditorError = String(error)
+        setNotice(error, true)
+      } finally {
+        saveEditorBusy = false
+        if (tab === 'Saves') renderPane()
+        updateChrome()
+      }
+      break
+    }
     case 'saves-backup-create': {
       if (backupBusy || isBusyProcess() || runtimeBusy) break
       backupBusy = true
       backupError = undefined
       updateChrome()
-      if (tab === 'Setup') renderPane()
+      if (tab === 'Setup' || tab === 'Saves') renderPane()
       try {
         const outcome = await invoke<CheckpointOutcome>('create_save_checkpoint', {
           config,
@@ -5563,7 +5814,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
         setNotice(error, true)
       } finally {
         backupBusy = false
-        if (tab === 'Setup') renderPane()
+        if (tab === 'Setup' || tab === 'Saves') renderPane()
         updateChrome()
       }
       break
@@ -5573,7 +5824,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       backupBusy = true
       backupError = undefined
       updateChrome()
-      if (tab === 'Setup') renderPane()
+      if (tab === 'Setup' || tab === 'Saves') renderPane()
       try {
         const outcome = await invoke<ExportSaveOutcome>('export_save_profile', {
           config,
@@ -5586,7 +5837,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
         setNotice(error, true)
       } finally {
         backupBusy = false
-        if (tab === 'Setup') renderPane()
+        if (tab === 'Setup' || tab === 'Saves') renderPane()
         updateChrome()
       }
       break
@@ -5602,7 +5853,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       backupBusy = true
       backupError = undefined
       updateChrome()
-      if (tab === 'Setup') renderPane()
+      if (tab === 'Setup' || tab === 'Saves') renderPane()
       try {
         const outcome = await invoke<ImportSaveOutcome>('import_save_profile', { config, source: chosen })
         backupState = outcome.state
@@ -5612,18 +5863,18 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
         setNotice(error, true)
       } finally {
         backupBusy = false
-        if (tab === 'Setup') renderPane()
+        if (tab === 'Setup' || tab === 'Saves') renderPane()
         updateChrome()
       }
       break
     }
     case 'saves-restore-prompt':
       backupConfirm = triggerBtn?.dataset.checkpointId ?? null
-      if (tab === 'Setup') renderPane()
+      if (tab === 'Setup' || tab === 'Saves') renderPane()
       break
     case 'saves-restore-cancel':
       backupConfirm = null
-      if (tab === 'Setup') renderPane()
+      if (tab === 'Setup' || tab === 'Saves') renderPane()
       break
     case 'saves-restore-confirm': {
       const id = backupConfirm
@@ -5635,7 +5886,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       backupBusy = true
       backupError = undefined
       updateChrome()
-      if (tab === 'Setup') renderPane()
+      if (tab === 'Setup' || tab === 'Saves') renderPane()
       try {
         const outcome = await invoke<RestoreSaveOutcome>('restore_save_checkpoint', { config, id })
         backupState = outcome.state
@@ -5644,12 +5895,13 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
           ? ` Current saves were backed up as checkpoint ${outcome.preRestoreCheckpointId}${outcome.previousSavesBackup ? ` and moved to ${outcome.previousSavesBackup}` : ''}.`
           : ''
         setNotice(`Restored "${outcome.label}" (${outcome.files} file(s), ${formatBytes(outcome.bytes)}).${safety}`)
+        void refreshSaveStudio()
       } catch (error) {
         backupError = String(error)
         setNotice(error, true)
       } finally {
         backupBusy = false
-        if (tab === 'Setup') renderPane()
+        if (tab === 'Setup' || tab === 'Saves') renderPane()
         updateChrome()
       }
       break
@@ -6817,6 +7069,10 @@ async function main(): Promise<void> {
         }
         if (tab === 'Cache') void refreshCache(false)
         if (tab === 'Setup') void refreshBackupState(false)
+        if (tab === 'Saves') {
+          void refreshBackupState(false)
+          void refreshSaveStudio(false)
+        }
       }
       updateChrome()
     }),
@@ -6870,6 +7126,7 @@ async function main(): Promise<void> {
   void refreshBuilds(false)
   void refreshBuildSnapshots(false)
   void refreshBackupState(false)
+  void refreshSaveStudio(false)
   void refreshSettings()
   void refreshBindings()
   if (config.paths.larpExe) {
