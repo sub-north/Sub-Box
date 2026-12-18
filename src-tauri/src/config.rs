@@ -50,6 +50,10 @@ pub struct LaunchOptions {
     pub kept_mips_mb: Option<u64>,
     pub texture_policy: Option<String>,
     pub quad_prewarm: bool,
+    /// Set once LOD quad prewarm was checked against the 40 GiB threshold (0.4.1).
+    /// Missing in older files: those are checked once by [`review_prewarm`].
+    #[serde(default)]
+    pub prewarm_reviewed: bool,
     pub rain_barriers: Option<String>,
     pub ultimate_edition: bool,
     pub vice_city_pack: bool,
@@ -139,10 +143,11 @@ impl LaunchOptions {
     }
 }
 
-/// Upstream 0.3.0: LOD quad prewarm defaults on for systems with at least 24 GiB
-/// of physical RAM. Explicit stored preferences still win.
+/// Upstream 0.4.1 (`99b21a9`): LOD quad prewarm defaults on for systems with
+/// at least 40 GiB of physical RAM (so 32 GB DDR5 systems stay off by default).
+/// Explicit stored preferences still win after the one-time review.
 fn prewarm_for_ram(bytes: u64) -> bool {
-    bytes >= 24 * (1 << 30)
+    bytes >= 40 * (1 << 30)
 }
 
 #[cfg(windows)]
@@ -177,6 +182,7 @@ impl Default for LaunchOptions {
             kept_mips_mb: Some(2048),
             texture_policy: None,
             quad_prewarm: prewarm_for_ram(host_ram()),
+            prewarm_reviewed: true,
             rain_barriers: None,
             ultimate_edition: false,
             vice_city_pack: false,
@@ -332,6 +338,15 @@ impl Config {
                             "launcher: subrender workers moved from an inherited explicit count to Auto: \
                              more than 5 workers turn the game's async compute off (1 + 2n > 12 context slots); \
                              Auto still runs 8 when async_compute_enabled is off in settings.ini"
+                        );
+                    }
+                    dirty = true;
+                }
+                if !config.launch.prewarm_reviewed {
+                    if review_prewarm(&mut config.launch, host_ram()) {
+                        eprintln!(
+                            "launcher: LOD quad prewarm turned off once because system RAM is below 40 GiB \
+                             (Tequila 0.4.1 threshold); re-enable it explicitly to keep it on"
                         );
                     }
                     dirty = true;
@@ -605,6 +620,19 @@ fn review_workers(launch: &mut LaunchOptions) -> bool {
     false
 }
 
+/// One-time check of profiles written before 0.4.1 (Tequila `99b21a9`).
+/// Earlier builds defaulted LOD quad prewarm on at 24 GiB of RAM, leaving
+/// 32 GiB machines with it enabled. On systems below 40 GiB this turns it off
+/// once; any later explicit choice is kept.
+fn review_prewarm(launch: &mut LaunchOptions, ram: u64) -> bool {
+    launch.prewarm_reviewed = true;
+    if launch.quad_prewarm && !prewarm_for_ram(ram) {
+        launch.quad_prewarm = false;
+        return true;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -651,15 +679,30 @@ mod tests {
     #[test]
     fn quad_prewarm_respects_memory_and_explicit_preferences() {
         assert!(!prewarm_for_ram(0));
-        assert!(!prewarm_for_ram((24 << 30) - 1));
-        assert!(prewarm_for_ram(24 << 30));
-        assert!(prewarm_for_ram(32 << 30));
+        assert!(!prewarm_for_ram(32 << 30));
+        assert!(!prewarm_for_ram((40 << 30) - 1));
+        assert!(prewarm_for_ram(40 << 30));
+        assert!(prewarm_for_ram(64 << 30));
         for enabled in [true, false] {
             let cfg: Config =
                 serde_json::from_value(serde_json::json!({"launch":{"quadPrewarm":enabled}}))
                     .unwrap();
             assert_eq!(cfg.launch.quad_prewarm, enabled);
         }
+        // One-time review turns inherited quadPrewarm off on <40 GiB once.
+        let mut old: Config =
+            serde_json::from_str(r#"{"launch":{"quadPrewarm":true}}"#).unwrap();
+        assert!(!old.launch.prewarm_reviewed);
+        assert!(review_prewarm(&mut old.launch, 32 << 30));
+        assert_eq!((old.launch.quad_prewarm, old.launch.prewarm_reviewed), (false, true));
+        // Systems at or above 40 GiB keep quadPrewarm enabled.
+        let mut big: Config =
+            serde_json::from_str(r#"{"launch":{"quadPrewarm":true}}"#).unwrap();
+        assert!(!review_prewarm(&mut big.launch, 48 << 30));
+        assert_eq!((big.launch.quad_prewarm, big.launch.prewarm_reviewed), (true, true));
+        // Fresh profiles are reviewed already.
+        let fresh = LaunchOptions::default();
+        assert!(fresh.prewarm_reviewed);
     }
 
     #[test]
