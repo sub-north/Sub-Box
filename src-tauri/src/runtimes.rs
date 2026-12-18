@@ -635,6 +635,61 @@ enum State {
     Partial,
 }
 
+/// Dependency safety metadata modeled after XSEmu v0.7.8 policy.
+///
+/// Security invariant: Sub-Box never downloads or executes remote/community
+/// repair scripts (PowerShell, batch, or unsigned installers). All package
+/// downloads are hash-pinned and strictly validated against SHA-256 digests.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageSafetyMeta {
+    pub terms_key: &'static str,
+    pub broken_versions: &'static [&'static str],
+    pub superseded_versions: &'static [&'static str],
+    pub clear_on_version_change: bool,
+}
+
+pub fn safety_meta(id: &str) -> PackageSafetyMeta {
+    match id {
+        "agility" => PackageSafetyMeta {
+            terms_key: "microsoft-agility-sdk",
+            broken_versions: &[],
+            superseded_versions: &[],
+            clear_on_version_change: true,
+        },
+        "dlss" => PackageSafetyMeta {
+            terms_key: "nvidia-ngx-dlss",
+            broken_versions: &[],
+            superseded_versions: &[],
+            clear_on_version_change: false,
+        },
+        "dlss-latewarp" => PackageSafetyMeta {
+            terms_key: "nvidia-latewarp-mirror-override-2026-12-17",
+            broken_versions: &[],
+            superseded_versions: &[],
+            clear_on_version_change: false,
+        },
+        "pushfps-native" => PackageSafetyMeta {
+            terms_key: "pushfps-native-gpl3",
+            broken_versions: &[],
+            superseded_versions: &["1.0.0", "1.1.0", "1.2.0"],
+            clear_on_version_change: false,
+        },
+        SHADER_PACK_ID => PackageSafetyMeta {
+            terms_key: "subzki-shader-replace-gpl3",
+            broken_versions: &[],
+            superseded_versions: &[],
+            clear_on_version_change: true,
+        },
+        _ => PackageSafetyMeta {
+            terms_key: "upstream-package-terms",
+            broken_versions: &[],
+            superseded_versions: &[],
+            clear_on_version_change: false,
+        },
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
@@ -660,6 +715,7 @@ pub struct Status {
     total: Option<usize>,
     foreign: Option<usize>,
     fingerprint: Option<String>,
+    safety: PackageSafetyMeta,
 }
 
 #[derive(Clone, Serialize)]
@@ -752,6 +808,7 @@ fn base_status(
         total: None,
         foreign: None,
         fingerprint: None,
+        safety: safety_meta(package.id),
     }
 }
 
