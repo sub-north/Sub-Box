@@ -5382,7 +5382,7 @@ function renderPresetEditor(preset: PerformancePreset): string {
   const d = presetDraft && presetDraft.id === preset.id ? presetDraft : preset
   const launch = d.launch
   const dlssPresetOpts: [string, string][] = [
-    ['default', 'Default (K)'],
+    ['default', 'Default (M)'],
     ['M', 'M'],
     ['L', 'L'],
     ['K', 'K'],
