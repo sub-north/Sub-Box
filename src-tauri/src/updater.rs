@@ -23,7 +23,7 @@ use crate::{config::Config, process};
 /// the public update channel; `SUB_BOX_UPDATE_REPO` can override it at build time.
 pub const REPO: &str = match option_env!("SUB_BOX_UPDATE_REPO") {
     Some(r) => r,
-    None => "sub-north/Sub-Box-Updates",
+    None => "sub-north/Sub-Box",
 };
 
 /// Where releases are published when `SUB_BOX_UPDATE_REPO` is configured at build time.
