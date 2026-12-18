@@ -54,7 +54,7 @@ pub const MANAGED_ENV_VARS: &[&str] = &[
     "LARP_OVERLAY_THEME",
 ];
 
-pub const SUPPORTED_PREPARE_MODES: &[&str] = &["off", "fast", "full"];
+pub const SUPPORTED_PREPARE_MODES: &[&str] = &["fast", "balanced", "full"];
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -162,7 +162,7 @@ pub fn inspect_capabilities(base: &Path, config: &Config) -> RuntimeCapabilityMa
                 "Saved prepareMode \"{}\" is not in the supported capability list.",
                 config.launch.prepare_mode
             ),
-            remediation: "Set Prepare Mode to off, fast, or full in Settings.",
+            remediation: "Set Prepare Mode to fast, balanced, or full in Settings.",
         });
     }
 
