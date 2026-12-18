@@ -928,6 +928,116 @@ pub async fn import_save_profile(
     .map_err(|error| error.to_string())?
 }
 
+/// A known foreign launcher/emulator save or achievement directory detected
+/// outside Sub-Box's configured `data_dir` (read-only observation).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForeignSaveLocation {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub path: PathBuf,
+    pub exists: bool,
+    pub file_count: u64,
+    pub overlaps_data_dir: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveIsolationAudit {
+    pub data_dir: PathBuf,
+    pub isolated: bool,
+    pub summary: String,
+    pub findings: Vec<ForeignSaveLocation>,
+}
+
+fn norm_for_compare(p: &Path) -> String {
+    p.to_string_lossy()
+        .replace('/', "\\")
+        .trim_start_matches(r"\\?\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+pub fn audit_save_isolation_core(data_dir: &Path) -> SaveIsolationAudit {
+    let local_app = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let roaming_app = std::env::var_os("APPDATA").map(PathBuf::from);
+    let data_norm = norm_for_compare(data_dir);
+
+    let mut candidates: Vec<(&'static str, &'static str, PathBuf)> = Vec::new();
+    if let Some(ref local) = local_app {
+        candidates.push((
+            "darner-achievements",
+            "Darner Achievements (foreign)",
+            local.join("darner").join("Achievements"),
+        ));
+        candidates.push((
+            "nemesis-launcher",
+            "Nemesis Launcher data (foreign)",
+            local.join("dev.nemesis.launcher"),
+        ));
+    }
+    if let Some(ref roaming) = roaming_app {
+        candidates.push((
+            "vodka-roaming",
+            "VODKA Launcher data (foreign)",
+            roaming.join("app.skuza.vodka"),
+        ));
+    }
+
+    let mut findings = Vec::new();
+    for (id, label, path) in candidates {
+        let exists = path.is_dir();
+        let file_count = if exists {
+            measure_tree(&path).map(|m| m.files).unwrap_or(0)
+        } else {
+            0
+        };
+        let cand_norm = norm_for_compare(&path);
+        let overlaps_data_dir = !data_norm.is_empty()
+            && (data_norm == cand_norm || data_norm.starts_with(&format!("{cand_norm}\\")));
+        findings.push(ForeignSaveLocation {
+            id,
+            label,
+            path,
+            exists,
+            file_count,
+            overlaps_data_dir,
+        });
+    }
+
+    let overlapping = findings.iter().filter(|f| f.overlaps_data_dir).count();
+    let present_foreign = findings
+        .iter()
+        .filter(|f| f.exists && !f.overlaps_data_dir && f.file_count > 0)
+        .count();
+
+    let isolated = overlapping == 0;
+    let summary = if !isolated {
+        format!(
+            "Configured Data Directory overlaps {overlapping} foreign launcher location(s). Read-only check; no files were modified."
+        )
+    } else if present_foreign > 0 {
+        format!(
+            "Isolated Data Directory. Detected {present_foreign} separate foreign folder(s) with files outside Sub-Box (left untouched)."
+        )
+    } else {
+        "Data Directory is isolated; no overlapping foreign save or achievement folders detected.".to_owned()
+    };
+
+    SaveIsolationAudit {
+        data_dir: data_dir.to_owned(),
+        isolated,
+        summary,
+        findings,
+    }
+}
+
+/// Read-only save-path isolation audit. Never deletes, moves, or modifies files.
+#[tauri::command]
+pub fn audit_save_isolation(config: Config) -> Reply<SaveIsolationAudit> {
+    reply(Ok(audit_save_isolation_core(&config.paths.data_dir)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

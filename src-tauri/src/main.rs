@@ -543,6 +543,7 @@ fn main() {
             saves::restore_save_checkpoint,
             saves::export_save_profile,
             saves::import_save_profile,
+            saves::audit_save_isolation,
             save_studio::save_slots_state,
             save_studio::save_editor_key_status,
             save_studio::save_editor_import_keys,
