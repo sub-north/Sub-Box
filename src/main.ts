@@ -1712,7 +1712,7 @@ function renderLaunchFieldRow(field: LaunchFieldMeta): string {
 
   let desc = dim.disabled && dim.offHint ? dim.offHint : field.description
   let extraAction = ''
-  if (field.key === 'asyncCompute' && config.launch.asyncCompute && config.launch.subrenderWorkers > 5) {
+  if (field.key === 'asyncCompute' && !dim.disabled && config.launch.asyncCompute && config.launch.subrenderWorkers > 5) {
     desc = 'Inactive with the selected worker count. Select Auto or 5 in Subrender Workers to enable game async compute.'
   }
 

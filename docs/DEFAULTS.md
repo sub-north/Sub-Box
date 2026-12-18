@@ -225,3 +225,25 @@ Upstream reference: Tequila **v0.4.0** (`16ffc3a`, including `63fc1490` and `0ea
 | P8-L01 (`crates/larp-game/src/settings.rs`) | Synced `Target::DrawScale` layer default `"150%"` → `"100%"`, updated `about` text, and added `draw_scale_defaults_to_100_percent_and_fits_the_menu`. | Preserved Sub-Box's `Target::UpscalerScale => Some("quality")` and its test. |
 | P8-L02 (`src-tauri/src/settings.rs`) | Synced all 14 updated `PS5_PRO_PRESET` keys (`reflex=on`, `draw_scale=100%`, `bvh_quality=high`, `rt_lod_light_shadows=off`, `directional_shadow_quality=high`, `local_shadow_quality=high`, `shadow_soft_shadows=high`, `directional_screen_space_shadow_quality=0`, `async_compute_enabled=off`, `texture_streaming_quality=high`, `shadow_long_shadows=off`, `tree_tessellation_enabled=off`, `volumetrics_raymarch_resolution_unclamped=off`, `vrs_enabled=off`) and added `HIGH_STREAMING_MIN_VRAM_BYTES = 14 << 30` so GPUs under 14 GiB fall back to `texture_streaming_quality = medium`. | `apply_ps5_pro_preset` signature unchanged; delegates to `apply_ps5_pro_preset_for_vram`. 9 editable Sub-Box presets unchanged. |
 | P8-L03 (`src-tauri/src/cache.rs`, `docs/DEFAULTS.md`) | Documented Tequila v0.4.0's `host_native_16bit()` addition in `crates/larp-gpu/src/pipeline/manifest.rs` (`translation_settings_for()`), which invalidates v0.3.0 shader/pipeline caches and triggers a one-time shader recompile on upgrade. | `src-tauri/src/capabilities.rs` `MANAGED_ENV_VARS` remains strictly equal to the 32 `LARP_*` vars emitted by `process.rs`; v0.4.0 `RUNTIME_ONLY` guard switches (`LARP_SSS_ABOVE_OFF`, `LARP_VRS_ALLOW`, `LARP_TREE_TESSELLATION_ALLOW`, `LARP_VOLUMETRICS_UNCLAMPED_ALLOW`, `LARP_RECSET_GUARD`, `LARP_SDL`, `LARP_HEAP_RECOVER`, `LARP_RR_FORCE`, `LARP_CHILD_GUARD`, `LARP_RT_ULTRA`, `LARP_RT_EXPERIMENTAL`) are NOT added to `MANAGED_ENV_VARS`. `LARP_FINITE_BLOOM` stays opt-in off in v0.4.0. |
+
+## 11. Pass 10 — Tequila v0.4.1 contract sync (recorded 2026-12-18)
+
+Upstream reference: Tequila **v0.4.1** (`efb4973`, launcher commits `99b21a9`, `0e55a17`, `ae6837e`). Static contract sync only: zero compilation, testing, benchmarking, gameplay launches, downloads, or remote pushes. All Sub-Box branding, 9 built-in presets, Named Profiles, Capability Drift, Cache Compat, Save Editor, Save Isolation Audit, `dlss-latewarp`, and PushFPS Native 1.3.0 are preserved.
+
+| Item | Change | Preserved / Notes |
+|---|---|---|
+| P10-L01 (`src-tauri/src/config.rs`, `src/controls.ts`) | Bumped `prewarm_for_ram` threshold from `24 GiB` → **`40 GiB`** (keeps 32 GB DDR5 systems off by default). Added `#[serde(default)] pub prewarm_reviewed: bool` and one-time `review_prewarm()` migration on load (turns inherited `quadPrewarm: true` off once below 40 GiB; fresh profiles start `prewarm_reviewed: true` and later explicit choices are kept). Updated `quadPrewarm` description. | Mirrors `review_workers` pattern; unit test updated for 32/40/64 GiB and one-time review. |
+| P10-L02 (`src/controls.ts`, `src/main.ts`) | Updated DLSS SR preset default label from `Default (K)` → **`Default (M)`** in both `controls.ts` and `main.ts` preset editor dropdown, with DLSS 4.5 description, fallback-to-K (<310.4), and RR E/F (`LARP_RR_PRESET`) note. | `dlssPreset` wire value remains `"default"`. |
+| P10-L03 (`src/main.ts`, `docs/DEFAULTS.md`) | Gated `asyncCompute` inactive-worker hint on `!dim.disabled`. Documented Tequila v0.4.1's experimental `CPU Profile` table below. | **Zero shader rebuilds** on `tequila-v0.4.0..v0.4.1`: no `pipeline/manifest.rs` fingerprint change. `capabilities.rs` `MANAGED_ENV_VARS` is unchanged (un-emitted env vars are NOT added). |
+
+### Upstream v0.4.1 `CPU Profile` reference (not wired as a new Sub-Box field)
+
+Tequila v0.4.1 (`ae6837e`) introduced an experimental launcher-side `cpuProfile` selector mapping to `LARP_SUBRENDER_WORKERS` and `LARP_ASYNC_COMPUTE` (runtime-only, **no shader/pipeline cache invalidation**):
+
+- `auto` — selects `x3d` / `hybrid` / `safe` from the detected CPU topology.
+- `x3d` — 8 recording workers, `asyncCompute = false` (1 + 2×8 > 12 context slots).
+- `hybrid` — 5 recording workers, `asyncCompute = true`.
+- `safe` — 5 recording workers, `asyncCompute = true`.
+- `custom` (default) — preserves manual `subrenderWorkers` and `asyncCompute` choices.
+
+Sub-Box already exposes `subrenderWorkers` and `asyncCompute` directly with the `>5` workers rule enforced by `review_workers` and the gated `asyncCompute` hint. No un-emitted env vars are added to `capabilities.rs` `MANAGED_ENV_VARS`.
