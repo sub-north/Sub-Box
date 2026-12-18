@@ -66,8 +66,12 @@ import type {
   ImportSaveOutcome,
   RestoreSaveOutcome,
   RestoreSnapshotOutcome,
-  SaveEditorSession,
+  ApplyOutcome,
+  EditableField,
+  SaveEdit,
+  SaveKeyStatus,
   SaveSlotsState,
+  SaveSlotDetail,
   SaveSlotRow,
   SaveState,
   Definition,
@@ -207,9 +211,20 @@ let backupRequest = 0
 let saveStudio: SaveSlotsState | undefined
 let saveStudioError: string | undefined
 let saveStudioRequest = 0
-let saveEditor: { url: string; running: boolean } | undefined
-let saveEditorBusy = false
-let saveEditorError: string | undefined
+let saveKey: SaveKeyStatus | undefined
+let saveKeyError: string | undefined
+let saveKeyBusy = false
+let saveKeyRequest = 0
+let saveEditorContainer = ''
+let saveEditorDetail: SaveSlotDetail | undefined
+let saveEditorDetailError: string | undefined
+let saveEditorDetailBusy = false
+let saveEditorDetailRequest = 0
+let saveEditorEdits: Record<string, unknown> = {}
+let saveEditorConfirm = false
+let saveEditorApplyBusy = false
+let saveEditorApplyError: string | undefined
+let saveEditorWritten: { version: number; changed: string[] } | undefined
 /** A picked file that would replace an installed mod, waiting for confirmation. */
 let modReplace: string | undefined
 let settingsRequest = 0
@@ -4090,37 +4105,333 @@ function renderSaveSlotRow(row: SaveSlotRow): string {
     </article>`
 }
 
+function isEditableSaveSlot(row: SaveSlotRow): boolean {
+  return row.kind === 'manual' || row.kind === 'autosave'
+}
+
+function saveBoolValue(value: unknown): boolean {
+  if (typeof value === 'boolean') return value
+  if (typeof value === 'number') return value !== 0
+  if (typeof value === 'string') return value === 'true' || value === '1'
+  return Boolean(value)
+}
+
+function parseSaveEditorNumber(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value !== 'string' || value.trim() === '') return null
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+function saveFieldDraftEqual(field: EditableField, value: unknown): boolean {
+  if (field.kind === 'bool') return saveBoolValue(value) === saveBoolValue(field.value)
+  if (field.kind === 'number') {
+    const base = parseSaveEditorNumber(field.value)
+    const next = parseSaveEditorNumber(value)
+    if (base === null || next === null) return String(value ?? '') === String(field.value ?? '')
+    return base === next
+  }
+  return String(value ?? '') === String(field.value ?? '')
+}
+
+function saveFieldDisplayValue(field: EditableField, value: unknown, draft = false): string {
+  if (field.kind === 'bool') return saveBoolValue(value) ? 'On' : 'Off'
+  if (field.kind === 'number') {
+    if (!draft && typeof value === 'number' && Number.isFinite(value)) return String(value)
+    const raw = String(value ?? '').trim()
+    return raw === '' ? '(empty)' : raw
+  }
+  const text = String(value ?? '')
+  return text === '' ? '(empty)' : text
+}
+
+function saveEditorChangedFields(): EditableField[] {
+  const detail = saveEditorDetail
+  if (!detail) return []
+  return detail.fields.filter(field => Object.prototype.hasOwnProperty.call(saveEditorEdits, field.id))
+}
+
+function saveEditorInvalidFields(fields = saveEditorChangedFields()): EditableField[] {
+  return fields.filter(field => field.kind === 'number' && parseSaveEditorNumber(saveEditorEdits[field.id]) === null)
+}
+
+function renderSaveEditorField(field: EditableField, index: number, locked: boolean): string {
+  const hasDraft = Object.prototype.hasOwnProperty.call(saveEditorEdits, field.id)
+  const value = hasDraft ? saveEditorEdits[field.id] : field.value
+  const inputId = `save-editor-field-${index}`
+  const disabled = locked ? ' disabled' : ''
+  let control: string
+  if (field.kind === 'bool') {
+    control = `<label class="switch save-editor-switch"><input id="${inputId}" type="checkbox" data-save-edit-id="${esc(field.id)}" data-save-edit-kind="bool" aria-label="${esc(field.label)}"${saveBoolValue(value) ? ' checked' : ''}${disabled}><span class="switch-track"></span></label>`
+  } else if (field.kind === 'number') {
+    const invalid = hasDraft && parseSaveEditorNumber(value) === null
+    control = `<input id="${inputId}" class="input save-editor-input" type="number" step="any" inputmode="decimal" data-save-edit-id="${esc(field.id)}" data-save-edit-kind="number" aria-label="${esc(field.label)}" value="${esc(String(value ?? ''))}"${invalid ? ' aria-invalid="true"' : ''}${disabled}>`
+  } else {
+    control = `<input id="${inputId}" class="input save-editor-input" type="text" data-save-edit-id="${esc(field.id)}" data-save-edit-kind="text" aria-label="${esc(field.label)}" value="${esc(String(value ?? ''))}"${disabled}>`
+  }
+  return `
+    <div class="save-editor-field${hasDraft ? ' is-edited' : ''}" data-field-id="${esc(field.id)}">
+      <div class="save-editor-field-info">
+        <label class="save-editor-field-label" for="${inputId}">${esc(field.label || field.id)}</label>
+        ${field.hint ? `<span class="save-editor-field-hint">${esc(field.hint)}</span>` : ''}
+      </div>
+      <div class="save-editor-field-control">${control}</div>
+    </div>`
+}
+
+function renderSaveEditorPending(): string {
+  const detail = saveEditorDetail
+  if (!detail) return ''
+  const changed = saveEditorChangedFields()
+  const invalid = saveEditorInvalidFields(changed)
+  const invalidIds = new Set(invalid.map(field => field.id))
+  const busy = saveEditorApplyBusy || isBusyProcess() || runtimeBusy
+  const canApply = changed.length > 0 && invalid.length === 0 && !busy
+  const rows = changed.length
+    ? `<ul class="save-editor-pending-list">${changed
+        .map(field => {
+          const draft = saveEditorEdits[field.id]
+          const bad = invalidIds.has(field.id)
+          return `<li>
+            <span class="save-editor-pending-label">${esc(field.label || field.id)}</span>
+            <span class="save-editor-pending-diff">
+              <span class="old">${esc(saveFieldDisplayValue(field, field.value))}</span>
+              <span class="arrow">→</span>
+              <span class="new${bad ? ' is-invalid' : ''}">${esc(saveFieldDisplayValue(field, draft, true))}</span>
+            </span>
+          </li>`
+        })
+        .join('')}</ul>`
+    : '<p class="save-editor-pending-empty">No edits yet. Change a field above to stage it; only edited fields are written.</p>'
+  const confirmHtml =
+    saveEditorConfirm && changed.length
+      ? `<div class="callout cache-confirm save-editor-confirm" role="note">
+          <div class="callout-body">
+            <span class="callout-icon">${icons.info}</span>
+            <p class="callout-text"><strong>Write a new save version and auto-checkpoint first?</strong> A checkpoint is created, then your edits are written as a new version of this slot. Older versions stay on disk and are never deleted.</p>
+          </div>
+          <div class="callout-actions">
+            <button type="button" class="btn sm" data-action="save-editor-apply-cancel"${saveEditorApplyBusy ? ' disabled' : ''}>Cancel</button>
+            <button type="button" class="btn sm primary" data-action="save-editor-apply-confirm"${canApply ? '' : ' disabled'}>${saveEditorApplyBusy ? 'Applying…' : 'Confirm &amp; apply'}</button>
+          </div>
+        </div>`
+      : `<div class="save-editor-apply-row">
+          <button type="button" class="btn sm primary" data-action="save-editor-apply-prompt"${canApply ? '' : ' disabled'}>${icons.check}<span>Apply changes</span></button>
+          <button type="button" class="btn sm ghost" data-action="save-editor-discard-edits"${!changed.length || saveEditorApplyBusy ? ' disabled' : ''}>Discard</button>
+        </div>`
+  const invalidHtml = invalid.length ? '<p class="save-editor-invalid-note">Fix highlighted number fields before applying.</p>' : ''
+  const errorHtml = saveEditorApplyError
+    ? `<div class="callout cache-warnings save-editor-error" role="alert"><div class="callout-body"><span class="callout-icon">${icons.info}</span><div class="callout-text">${esc(saveEditorApplyError)}</div></div></div>`
+    : ''
+  return `
+    <div class="save-editor-pending-head">
+      <span class="preset-subhead">Pending changes</span>
+      ${changed.length ? `<span class="runtime-tag">${changed.length}</span>` : ''}
+    </div>
+    ${rows}
+    ${invalidHtml}
+    ${confirmHtml}
+    ${errorHtml}`
+}
+
+function renderSaveEditorDetail(detail: SaveSlotDetail): string {
+  const title = detail.title?.trim() || detail.slot || 'Untitled save'
+  const saved = detail.savedAt ? formatBuildTime(detail.savedAt) : '—'
+  const completion = Number.isFinite(detail.completion) ? `${detail.completion.toFixed(1)}%` : '—'
+  const row = saveStudio?.slots.find(item => item.container === detail.container)
+  const kindTag = row ? `<span class="runtime-tag ${saveSlotKindTagClass(row.kind)}">${esc(saveSlotKindLabel(row.kind))}</span>` : ''
+  const meta = `
+    <article class="runtime-row save-editor-detail-head">
+      <div class="runtime-info">
+        <div class="runtime-title-line">
+          <span class="dot ${detail.error ? 'warn' : 'ok'}"></span>
+          <h2 class="runtime-title">${esc(title)}</h2>
+          <span class="runtime-tag save-slot-id">${esc(detail.slot)}</span>
+          ${kindTag}
+          <span class="runtime-tag ${detail.decrypted ? 'setup-tag-ok' : 'setup-tag-warn'}">${detail.decrypted ? 'Decrypted' : 'Not decrypted'}</span>
+        </div>
+        <p class="runtime-detail">Saved ${esc(saved)} · Completion ${completion} · Container ${esc(detail.container)}</p>
+      </div>
+    </article>`
+  if (detail.error) {
+    return `${meta}${renderModsCallout('Could not read this slot.', esc(detail.error))}`
+  }
+  const writtenHtml = saveEditorWritten
+    ? `<div class="callout save-editor-success" role="status"><div class="callout-body"><span class="callout-icon">${icons.check}</span><p class="callout-text"><strong>Wrote version ${saveEditorWritten.version}.</strong> ${saveEditorWritten.changed.length} field${saveEditorWritten.changed.length === 1 ? '' : 's'} updated${saveEditorWritten.changed.length ? ` (${esc(saveEditorWritten.changed.join(', '))})` : ''}. A checkpoint was taken first.</p></div></div>`
+    : ''
+  if (!detail.fields.length) {
+    return `${meta}${writtenHtml}<div class="empty-state">No editable fields were found in this slot.</div>`
+  }
+  const groups = new Map<string, EditableField[]>()
+  for (const field of detail.fields) {
+    const group = field.group?.trim() || 'General'
+    const list = groups.get(group)
+    if (list) list.push(field)
+    else groups.set(group, [field])
+  }
+  let index = 0
+  const locked = saveEditorApplyBusy || isBusyProcess() || runtimeBusy
+  const groupsHtml = [...groups.entries()]
+    .map(([group, fields]) => {
+      const rows = fields.map(field => renderSaveEditorField(field, index++, locked)).join('')
+      return `
+        <section class="card save-editor-group" aria-label="${esc(group)}">
+          <div class="save-editor-group-head">
+            <span class="preset-subhead">${esc(group)}</span>
+            <span class="runtime-folder-tag">${fields.length} field${fields.length === 1 ? '' : 's'}</span>
+          </div>
+          <div class="save-editor-fields">${rows}</div>
+        </section>`
+    })
+    .join('')
+  return `
+    ${meta}
+    ${writtenHtml}
+    <div class="save-editor-groups">${groupsHtml}</div>
+    <div class="save-editor-pending" id="save-editor-pending">${renderSaveEditorPending()}</div>`
+}
+
 function renderSaveEditorCard(): string {
-  const running = Boolean(saveEditor?.running)
-  const url = saveEditor?.url ?? ''
+  const key = saveKey
+  const present = Boolean(key?.present)
+  const keyBusy = saveKeyBusy
+  const pillDot = keyBusy ? 'hollow' : present ? 'ok' : 'warn'
+  const pillLabel = keyBusy ? 'Checking…' : present ? 'Key loaded' : 'Key needed'
+  const keySource = key?.source
+    ? `Key source: ${key.source}${key.fingerprint ? ` · Fingerprint ${key.fingerprint}` : ''}`
+    : 'Edit story saves locally. The game should be closed before applying changes.'
+  const importLabel = present ? 'Change key file…' : 'Import key file…'
+  const importClass = present ? 'btn sm' : 'btn sm primary'
+  let body: string
+  if (!saveKey && !saveKeyError) {
+    body = '<div class="empty-state">Checking save key status…</div>'
+  } else if (!present) {
+    body = `<div class="empty-state save-editor-key-needed">
+      <strong>Save key needed.</strong>
+      <p>The Save Editor reads <code>gta6_save_tool.py</code> from a local file to decrypt and re-encrypt story saves. Sub-Box only reads that file — it is never executed. Import your copy of the key file to edit a slot.</p>
+    </div>`
+  } else {
+    const slots = (saveStudio?.slots ?? []).filter(isEditableSaveSlot)
+    const selectedContainer = slots.find(row => row.container === saveEditorContainer)?.container ?? slots[0]?.container ?? ''
+    const pickerLocked = saveEditorDetailBusy || saveEditorApplyBusy
+    const pickerHtml = slots.length
+      ? `<div class="save-editor-picker">
+          <div class="select-wrap save-editor-slot-select">
+            <select class="select-native" data-save-editor-slot aria-label="Save slot to edit"${pickerLocked ? ' disabled' : ''}>
+              ${slots
+                .map(row => {
+                  const title = row.title?.trim() || row.slot || 'Untitled save'
+                  const kind = saveSlotKindLabel(row.kind)
+                  return `<option value="${esc(row.container)}"${row.container === selectedContainer ? ' selected' : ''}>${esc(title)} · ${esc(row.slot)} · ${esc(kind)} · ${esc(formatBuildTime(row.savedAt))}</option>`
+                })
+                .join('')}
+            </select>
+            <span class="select-chevron">${icons.chevron}</span>
+          </div>
+          <button type="button" class="btn sm primary" data-action="save-editor-load-slot"${pickerLocked ? ' disabled' : ''}>${saveEditorDetailBusy ? icons.refresh : icons.download}<span>${saveEditorDetailBusy ? 'Loading…' : 'Load slot'}</span></button>
+        </div>`
+      : '<div class="empty-state">No manual saves or autosaves were found to edit.</div>'
+    let detailHtml = ''
+    if (saveEditorDetailBusy) {
+      detailHtml = '<div class="empty-state">Reading decrypted slot fields…</div>'
+    } else if (saveEditorDetailError) {
+      detailHtml = renderModsCallout('Could not load this slot.', esc(saveEditorDetailError))
+    } else if (saveEditorDetail) {
+      detailHtml = renderSaveEditorDetail(saveEditorDetail)
+    } else if (slots.length) {
+      detailHtml = '<div class="empty-state">Pick a manual save or autosave above, then press Load slot to inspect and edit its fields.</div>'
+    }
+    body = `${pickerHtml}${detailHtml}`
+  }
   return `
     <section class="runtimes-header-bar save-editor-head" aria-label="Save Editor">
       <div class="runtimes-summary">
         <div class="runtimes-summary-top">
           <span class="card-title">Save Editor</span>
-          <span class="readiness-pill"><span class="dot ${running ? 'ok' : 'hollow'}"></span><span>${saveEditorBusy ? (running ? 'Stopping…' : 'Starting…') : running ? 'Running' : 'Stopped'}</span></span>
+          <span class="readiness-pill"><span class="dot ${pillDot}"></span><span>${pillLabel}</span></span>
         </div>
-        <div class="runtimes-dir">
-          <span class="runtimes-dir-text" title="${esc(url)}">${running ? esc(url) : 'Local save slot editor. Nothing starts until you press Open Save Editor; close the game before editing saves.'}</span>
-        </div>
+        <div class="runtimes-dir"><span class="runtimes-dir-text" title="${esc(keySource)}">${esc(keySource)}</span></div>
       </div>
       <div class="runtimes-top-actions">
-        ${
-          running
-            ? `<a class="btn sm" href="${esc(url)}" target="_blank" rel="noopener">${icons.arrowRight}<span>Open in browser</span></a>
-               <button type="button" class="btn sm" data-action="save-editor-stop"${saveEditorBusy ? ' disabled' : ''}>${icons.stop}<span>Stop editor</span></button>`
-            : `<button type="button" class="btn sm primary" data-action="save-editor-start"${saveEditorBusy ? ' disabled' : ''}>${icons.spark}<span>${saveEditorBusy ? 'Starting…' : 'Open Save Editor'}</span></button>`
-        }
+        <button type="button" class="${importClass}" data-action="save-editor-import-key"${keyBusy ? ' disabled' : ''}>${icons.upload}<span>${importLabel}</span></button>
+        <button type="button" class="btn sm" data-action="save-editor-key-recheck"${keyBusy ? ' disabled' : ''}>${icons.refresh}<span>Recheck</span></button>
       </div>
     </section>
-    ${saveEditorError ? `<div class="callout cache-warnings save-editor-error" role="alert"><div class="callout-body"><span class="callout-icon">${icons.info}</span><div class="callout-text">${esc(saveEditorError)}</div></div></div>` : ''}
-    <section class="card save-editor-card" aria-label="Save Editor">
-      ${
-        running
-          ? `<div class="save-editor-frame"><iframe src="${esc(url)}" title="Save Editor" width="100%" height="640" frameborder="0" allow="clipboard-read; clipboard-write"></iframe></div>`
-          : '<div class="empty-state">The Save Editor opens here as an embedded local page. Start it when you want to inspect or edit save slots.</div>'
-      }
-    </section>`
+    ${saveKeyError ? `<div class="callout cache-warnings save-editor-error" role="alert"><div class="callout-body"><span class="callout-icon">${icons.info}</span><div class="callout-text">${esc(saveKeyError)}</div></div></div>` : ''}
+    <section class="card save-editor-card" aria-label="Save Editor">${body}</section>`
+}
+
+async function refreshSaveKeyStatus(rerender = true): Promise<void> {
+  const request = ++saveKeyRequest
+  try {
+    const next = await invoke<SaveKeyStatus>('save_editor_key_status')
+    if (request !== saveKeyRequest) return
+    saveKey = next
+    saveKeyError = undefined
+  } catch (error) {
+    if (request !== saveKeyRequest) return
+    saveKeyError = String(error)
+  }
+  if (rerender && tab === 'Saves') renderPane()
+}
+
+async function loadSaveEditorSlot(container: string): Promise<void> {
+  if (!container || saveEditorDetailBusy || saveEditorApplyBusy) return
+  const request = ++saveEditorDetailRequest
+  saveEditorDetailBusy = true
+  saveEditorDetailError = undefined
+  saveEditorDetail = undefined
+  saveEditorEdits = {}
+  saveEditorConfirm = false
+  saveEditorApplyError = undefined
+  saveEditorWritten = undefined
+  if (tab === 'Saves') renderPane()
+  updateChrome()
+  try {
+    const detail = await invoke<SaveSlotDetail>('save_slot_detail', { config, container })
+    if (request !== saveEditorDetailRequest) return
+    saveEditorDetail = detail
+    saveEditorDetailError = undefined
+    saveEditorEdits = {}
+  } catch (error) {
+    if (request !== saveEditorDetailRequest) return
+    saveEditorDetail = undefined
+    saveEditorDetailError = String(error)
+  } finally {
+    if (request === saveEditorDetailRequest) {
+      saveEditorDetailBusy = false
+      if (tab === 'Saves') renderPane()
+      updateChrome()
+    }
+  }
+}
+
+function syncSaveEditorEditDom(): void {
+  const pending = el('save-editor-pending')
+  if (pending) pending.innerHTML = renderSaveEditorPending()
+  const detail = saveEditorDetail
+  for (const row of document.querySelectorAll<HTMLElement>('.save-editor-field')) {
+    const id = row.dataset.fieldId ?? ''
+    const edited = Object.prototype.hasOwnProperty.call(saveEditorEdits, id)
+    row.classList.toggle('is-edited', edited)
+    const field = detail?.fields.find(item => item.id === id)
+    const input = row.querySelector<HTMLInputElement>('input[data-save-edit-id]')
+    if (input && field?.kind === 'number') {
+      if (edited && parseSaveEditorNumber(saveEditorEdits[id]) === null) input.setAttribute('aria-invalid', 'true')
+      else input.removeAttribute('aria-invalid')
+    }
+  }
+}
+
+function setSaveEditorEdit(field: EditableField, value: unknown): void {
+  if (saveEditorApplyBusy) return
+  const next = { ...saveEditorEdits }
+  if (saveFieldDraftEqual(field, value)) delete next[field.id]
+  else next[field.id] = value
+  saveEditorEdits = next
+  saveEditorConfirm = false
+  saveEditorApplyError = undefined
+  syncSaveEditorEditDom()
 }
 
 function renderSaveStudio(): string {
@@ -5534,6 +5845,7 @@ function selectTab(next: Tab, focus = false): void {
     if (tab === 'Saves') {
       void refreshSaveStudio()
       void refreshBackupState(false)
+      void refreshSaveKeyStatus()
     }
   }
   if (focus) el('tab-' + next)?.focus()
@@ -5756,40 +6068,121 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       await Promise.all([refreshSaveStudio(false), refreshBackupState(false)])
       if (tab === 'Setup' || tab === 'Saves') renderPane()
       break
-    case 'save-editor-start': {
-      if (saveEditorBusy) break
-      saveEditorBusy = true
-      saveEditorError = undefined
+    case 'save-editor-key-recheck':
+      await refreshSaveKeyStatus()
+      break
+    case 'save-editor-import-key': {
+      if (saveKeyBusy) break
+      const chosen = await open({
+        title: 'Import save key file',
+        multiple: false,
+        filters: [{ name: 'Save key file', extensions: ['py', 'json'] }],
+      })
+      if (typeof chosen !== 'string') break
+      saveKeyBusy = true
+      saveKeyError = undefined
       if (tab === 'Saves') renderPane()
+      updateChrome()
       try {
-        const session = await invoke<SaveEditorSession>('save_editor_start', { config })
-        saveEditor = { url: session.url, running: session.running }
-        setNotice('Save Editor started.')
+        const status = await invoke<SaveKeyStatus>('save_editor_import_keys', { path: chosen })
+        saveKey = status
+        saveKeyError = undefined
+        setNotice(status.present ? 'Save key file imported.' : 'Save key file was not accepted; check the file and try again.', !status.present)
       } catch (error) {
-        saveEditor = undefined
-        saveEditorError = String(error)
+        saveKeyError = String(error)
         setNotice(error, true)
       } finally {
-        saveEditorBusy = false
+        saveKeyBusy = false
         if (tab === 'Saves') renderPane()
         updateChrome()
       }
       break
     }
-    case 'save-editor-stop': {
-      if (saveEditorBusy) break
-      saveEditorBusy = true
-      saveEditorError = undefined
+    case 'save-editor-load-slot': {
+      const slots = (saveStudio?.slots ?? []).filter(isEditableSaveSlot)
+      const container = slots.find(row => row.container === saveEditorContainer)?.container ?? slots[0]?.container ?? ''
+      if (!container) break
+      saveEditorContainer = container
+      await loadSaveEditorSlot(container)
+      break
+    }
+    case 'save-editor-apply-prompt': {
+      if (!saveEditorDetail || saveEditorApplyBusy) break
+      const changed = saveEditorChangedFields()
+      if (!changed.length || saveEditorInvalidFields(changed).length) break
+      saveEditorConfirm = true
+      saveEditorApplyError = undefined
+      if (tab === 'Saves') renderPane()
+      break
+    }
+    case 'save-editor-apply-cancel':
+      saveEditorConfirm = false
+      if (tab === 'Saves') renderPane()
+      break
+    case 'save-editor-discard-edits':
+      if (saveEditorApplyBusy) break
+      saveEditorEdits = {}
+      saveEditorConfirm = false
+      saveEditorApplyError = undefined
+      if (tab === 'Saves') renderPane()
+      break
+    case 'save-editor-apply-confirm': {
+      const detail = saveEditorDetail
+      if (!detail || saveEditorApplyBusy) break
+      if (isBusyProcess() || runtimeBusy) {
+        setNotice('Stop the game before writing save edits.', true)
+        break
+      }
+      const changed = saveEditorChangedFields()
+      if (!changed.length || saveEditorInvalidFields(changed).length) break
+      const edits: SaveEdit[] = []
+      for (const field of changed) {
+        if (field.kind === 'number') {
+          const parsed = parseSaveEditorNumber(saveEditorEdits[field.id])
+          if (parsed === null) break
+          edits.push({ id: field.id, value: parsed })
+        } else if (field.kind === 'bool') {
+          edits.push({ id: field.id, value: saveBoolValue(saveEditorEdits[field.id]) })
+        } else {
+          edits.push({ id: field.id, value: String(saveEditorEdits[field.id] ?? '') })
+        }
+      }
+      if (edits.length !== changed.length) break
+      const labels = new Map(detail.fields.map(field => [field.id, field.label || field.id]))
+      saveEditorApplyBusy = true
+      saveEditorConfirm = false
+      saveEditorApplyError = undefined
+      updateChrome()
       if (tab === 'Saves') renderPane()
       try {
-        await invoke<boolean>('save_editor_stop')
-        saveEditor = undefined
-        setNotice('Save Editor stopped.')
+        const outcome = await invoke<ApplyOutcome>('save_slot_apply', {
+          config,
+          container: detail.container,
+          edits,
+        })
+        saveEditorDetail = {
+          ...detail,
+          container: outcome.container,
+          slot: outcome.slot,
+          savedAt: outcome.savedAt,
+          fields: outcome.fields,
+          error: null,
+        }
+        saveEditorContainer = outcome.container
+        saveEditorEdits = {}
+        saveEditorConfirm = false
+        saveEditorApplyError = undefined
+        saveEditorWritten = {
+          version: outcome.writtenVersion,
+          changed: outcome.changed.map(id => labels.get(id) ?? id),
+        }
+        setNotice(`Wrote save version ${outcome.writtenVersion} (${outcome.changed.length} field${outcome.changed.length === 1 ? '' : 's'} changed).`)
+        await Promise.all([refreshSaveStudio(false), refreshBackupState(false)])
       } catch (error) {
-        saveEditorError = String(error)
+        saveEditorApplyError = String(error)
         setNotice(error, true)
       } finally {
-        saveEditorBusy = false
+        saveEditorApplyBusy = false
         if (tab === 'Saves') renderPane()
         updateChrome()
       }
@@ -6644,6 +7037,18 @@ function wireEvents(): void {
       }
       cacheConfirm = false
       if (tab === 'Cache') renderPane()
+    } else if (target.dataset.saveEditorSlot !== undefined) {
+      const next = target.value
+      if (next !== saveEditorContainer) {
+        saveEditorContainer = next
+        saveEditorDetail = undefined
+        saveEditorDetailError = undefined
+        saveEditorEdits = {}
+        saveEditorConfirm = false
+        saveEditorApplyError = undefined
+        saveEditorWritten = undefined
+        if (tab === 'Saves') renderPane()
+      }
     }
   })
 
@@ -6652,6 +7057,14 @@ function wireEvents(): void {
 
     if (target.dataset.backupLabel) {
       backupLabel = target.value
+      return
+    }
+    if (target.dataset.saveEditId !== undefined) {
+      const id = target.dataset.saveEditId
+      const field = saveEditorDetail?.fields.find(item => item.id === id)
+      if (field && !saveEditorApplyBusy) {
+        setSaveEditorEdit(field, target.dataset.saveEditKind === 'bool' ? target.checked : target.value)
+      }
       return
     }
     if (target.id === 'setting-search') {

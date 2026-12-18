@@ -501,7 +501,6 @@ fn main() {
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::CloseRequested { .. }) {
                 let _ = window.state::<Launcher>().runner.stop();
-                let _ = save_studio::save_editor_stop();
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -559,8 +558,10 @@ fn main() {
             saves::export_save_profile,
             saves::import_save_profile,
             save_studio::save_slots_state,
-            save_studio::save_editor_start,
-            save_studio::save_editor_stop,
+            save_studio::save_editor_key_status,
+            save_studio::save_editor_import_keys,
+            save_studio::save_slot_detail,
+            save_studio::save_slot_apply,
             snapshots::list_build_snapshots,
             snapshots::capture_build_snapshot,
             snapshots::restore_build_snapshot,

@@ -587,7 +587,7 @@ export interface ImportSaveOutcome {
   state: SaveState
 }
 
-/* Save Studio: live save slots and embedded Save Editor (src-tauri/src/saves.rs) */
+/* Save Studio: live save slots and native Save Editor (src-tauri/src/save_studio.rs) */
 export type SaveSlotKind = 'manual' | 'autosave' | 'player' | 'settings' | 'other'
 
 export interface SaveSlotRow {
@@ -610,10 +610,44 @@ export interface SaveSlotsState {
   warnings: string[]
 }
 
-export interface SaveEditorSession {
-  url: string
-  port: number
-  running: boolean
+export interface SaveKeyStatus {
+  present: boolean
+  source: string | null
+  fingerprint: string | null
+}
+
+export interface EditableField {
+  id: string
+  label: string
+  group: string
+  kind: 'number' | 'bool' | 'text'
+  value: unknown
+  hint: string
+}
+
+export interface SaveSlotDetail {
+  container: string
+  slot: string
+  title: string
+  savedAt: number
+  completion: number
+  decrypted: boolean
+  error: string | null
+  fields: EditableField[]
+}
+
+export interface SaveEdit {
+  id: string
+  value: unknown
+}
+
+export interface ApplyOutcome {
+  container: string
+  slot: string
+  savedAt: number
+  writtenVersion: number
+  fields: EditableField[]
+  changed: string[]
 }
 
 
