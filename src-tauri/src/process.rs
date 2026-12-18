@@ -937,7 +937,13 @@ impl Runner {
                                 if step == Kind::Profile && report.exit.code() == Some(2) {
                                     "NVIDIA shader profile requires administrator rights".into()
                                 } else {
-                                    diagnose_exit(step, &report, &root, &config.paths.data_dir)
+                                    diagnose_exit(
+                                        step,
+                                        &report,
+                                        &root,
+                                        &config.paths.data_dir,
+                                        Some(&config.launch),
+                                    )
                                 }
                             }
                             Err(error) => format!("{error:#}"),
@@ -1065,6 +1071,7 @@ impl Runner {
         thread::spawn(move || read_lines(stderr, "stderr", error_send));
         let mut unknown_prepare = false;
         let mut panic: Option<String> = None;
+        let mut await_panic_detail = false;
         let mut fault: Vec<String> = Vec::new();
         let mut removal_reason = None;
         let mut exit = None;
@@ -1096,12 +1103,35 @@ impl Runner {
                 if panic.is_none()
                     && let Some(at) = lower.find("panicked at ")
                 {
-                    panic = Some(line.text[at..].trim().to_owned());
+                    // to_ascii_lowercase() preserves byte offsets of ASCII bytes.
+                    let header = line.text[at..].trim().to_owned();
+                    await_panic_detail = header.ends_with(':');
+                    panic = Some(header);
+                } else if await_panic_detail {
+                    let detail = line.text.trim();
+                    let detail_lower = detail.to_ascii_lowercase();
+                    if !detail.is_empty()
+                        && !detail_lower.starts_with("stack backtrace:")
+                        && !detail_lower.starts_with("note: run with")
+                        && !detail_lower.starts_with("0:")
+                        && let Some(existing) = panic.as_mut()
+                    {
+                        existing.push(' ');
+                        existing.push_str(detail);
+                    }
+                    await_panic_detail = false;
                 }
-                if (fault.is_empty() && lower.contains("larp: unhandled exception"))
+                if (fault.is_empty()
+                    && (lower.contains("larp: unhandled exception")
+                        || lower.contains("subzki: unhandled exception")))
                     || (!fault.is_empty() && fault.len() < 4 && lower.trim_start().starts_with("title said:"))
                 {
-                    fault.push(line.text.trim().trim_start_matches("larp: ").to_owned());
+                    let trimmed = line
+                        .text
+                        .trim()
+                        .trim_start_matches("larp: ")
+                        .trim_start_matches("subzki: ");
+                    fault.push(trimmed.to_owned());
                 }
                 unknown_prepare |= (lower.contains("prepare-shaders")
                     || lower.contains("--prepare-mode"))
@@ -1157,6 +1187,106 @@ impl Runner {
     }
 }
 
+fn extract_entry_timestamp(entry: &str) -> Option<String> {
+    for line in entry.lines().take(3) {
+        let bytes = line.as_bytes();
+        if bytes.len() < 19 {
+            continue;
+        }
+        for i in 0..=bytes.len() - 19 {
+            let s = &bytes[i..i + 19];
+            let is_ts = s[0..4].iter().all(u8::is_ascii_digit)
+                && s[4] == b'-'
+                && s[5..7].iter().all(u8::is_ascii_digit)
+                && s[7] == b'-'
+                && s[8..10].iter().all(u8::is_ascii_digit)
+                && matches!(s[10], b' ' | b'T')
+                && s[11..13].iter().all(u8::is_ascii_digit)
+                && s[13] == b':'
+                && s[14..16].iter().all(u8::is_ascii_digit)
+                && s[16] == b':'
+                && s[17..19].iter().all(u8::is_ascii_digit);
+            if is_ts {
+                let mut normalized = String::from_utf8_lossy(s).into_owned();
+                if normalized.as_bytes()[10] == b'T' {
+                    normalized.replace_range(10..11, " ");
+                }
+                return Some(normalized);
+            }
+        }
+    }
+    None
+}
+
+fn crash_entry_detail_score(entry: &str) -> u8 {
+    let lower = entry.to_ascii_lowercase();
+    let mut score = 0u8;
+    if lower.contains("page fault")
+        || lower.contains("fault address")
+        || lower.contains("faulting ")
+        || lower.contains("address 0x")
+    {
+        score += 4;
+    }
+    if lower.contains("breadcrumb") {
+        score += 2;
+    }
+    if lower.contains("title said:") || lower.contains("0xe06d7363") {
+        score += 1;
+    }
+    score
+}
+
+/// Splits `crashes.log` into individual crash entries and selects the newest one.
+/// On identical timestamps, prefers the entry containing page-fault / fault-address
+/// or breadcrumb details (inspired by Clancy `dd284baf` & `43be999f`, GPL-3.0-or-later).
+fn select_newest_crash_entry(text: &str) -> String {
+    let mut entries: Vec<String> = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+    let mut current_has_exc = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        let starts_new_exc = current_has_exc && lower.contains("unhandled exception");
+        if (trimmed.is_empty() || starts_new_exc) && !current.is_empty() {
+            entries.push(current.join("\n"));
+            current.clear();
+            current_has_exc = false;
+            if trimmed.is_empty() {
+                continue;
+            }
+        }
+        if !trimmed.is_empty() {
+            if lower.contains("unhandled exception") {
+                current_has_exc = true;
+            }
+            current.push(line);
+        }
+    }
+    if !current.is_empty() {
+        entries.push(current.join("\n"));
+    }
+    let Some(best) = entries
+        .into_iter()
+        .enumerate()
+        .max_by(|(idx_a, a), (idx_b, b)| {
+            let ts_a = extract_entry_timestamp(a);
+            let ts_b = extract_entry_timestamp(b);
+            let score_a = crash_entry_detail_score(a);
+            let score_b = crash_entry_detail_score(b);
+            ts_a.cmp(&ts_b)
+                .then_with(|| score_a.cmp(&score_b))
+                .then_with(|| idx_a.cmp(idx_b))
+        })
+        .map(|(_, entry)| entry)
+    else {
+        return String::new();
+    };
+    let lines: Vec<&str> = best.lines().collect();
+    let start = lines.len().saturating_sub(24);
+    lines[start..].join("\n")
+}
+
 fn read_recent_crash_tail(root: &Path, data_dir: &Path) -> String {
     let mut candidates = Vec::new();
     if !data_dir.as_os_str().is_empty() {
@@ -1179,14 +1309,104 @@ fn read_recent_crash_tail(root: &Path, data_dir: &Path) -> String {
     let Ok(text) = fs::read_to_string(&path) else {
         return String::new();
     };
-    let lines: Vec<&str> = text.lines().collect();
-    let start = lines.len().saturating_sub(24);
-    lines[start..].join("\n")
+    select_newest_crash_entry(&text)
 }
 
-fn diagnose_exit(kind: Kind, report: &RunReport, root: &Path, data_dir: &Path) -> String {
-    if let Some(reason) = report.removal_reason {
-        return removal_message(reason, report.exit.code());
+fn clamp_token(value: &str) -> String {
+    let mut s: String = value.trim().chars().take(60).collect();
+    if value.trim().chars().count() > 60 {
+        s.push('…');
+    }
+    s
+}
+
+/// Reads active upscaler and frame-generation settings from `settings.ini` (and
+/// launch options when available) for concise crash-report context (inspired by
+/// Clancy `1f555df1`, GPL-3.0-or-later).
+fn graphics_context(
+    root: &Path,
+    data_dir: &Path,
+    launch: Option<&config::LaunchOptions>,
+) -> Option<String> {
+    let mut candidates = Vec::new();
+    if !data_dir.as_os_str().is_empty() {
+        candidates.push(data_dir.join("7952987A").join("settings.ini"));
+    }
+    if let Ok(default_dir) = config::data_dir(root) {
+        candidates.push(default_dir.join("7952987A").join("settings.ini"));
+    }
+    let mut upscaler: Option<String> = None;
+    let mut upscaler_mode: Option<String> = None;
+    let mut frame_gen: Option<String> = None;
+    let mut frame_gen_kind: Option<String> = None;
+    if let Some(path) = candidates.into_iter().find(|p| p.is_file())
+        && let Ok(text) = fs::read_to_string(path)
+    {
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') || trimmed.starts_with('[') {
+                continue;
+            }
+            let Some((k, v)) = trimmed.split_once('=') else {
+                continue;
+            };
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim();
+            if val.is_empty() {
+                continue;
+            }
+            match key.as_str() {
+                "upscaler" => upscaler = Some(clamp_token(val)),
+                "upscaler_mode" => upscaler_mode = Some(clamp_token(val)),
+                "frame_generation" => frame_gen = Some(clamp_token(val)),
+                "frame_generator" => frame_gen_kind = Some(clamp_token(val)),
+                _ => {}
+            }
+        }
+    }
+    let mut parts = Vec::new();
+    if let Some(u) = upscaler {
+        if let Some(m) = upscaler_mode {
+            parts.push(format!("Upscaler: {u} ({m})"));
+        } else {
+            parts.push(format!("Upscaler: {u}"));
+        }
+    }
+    if let Some(fg) = frame_gen {
+        if fg.eq_ignore_ascii_case("off") {
+            parts.push("FG: off".into());
+        } else if let Some(kind) = frame_gen_kind {
+            parts.push(format!("FG: {fg} ({kind})"));
+        } else {
+            parts.push(format!("FG: {fg}"));
+        }
+    }
+    if let Some(l) = launch {
+        parts.push(format!(
+            "MFG-Unlocker: {}",
+            if l.use_mfg_unlocker { "on" } else { "off" }
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+fn diagnose_exit(
+    kind: Kind,
+    report: &RunReport,
+    root: &Path,
+    data_dir: &Path,
+    launch: Option<&config::LaunchOptions>,
+) -> String {
+    let removal = report.removal_reason.or_else(|| {
+        report
+            .exit
+            .code()
+            .map(|c| c as u32)
+            .filter(|c| matches!(c, 0x887A_0005..=0x887A_0007))
+    });
+    if let Some(reason) = removal {
+        let context = graphics_context(root, data_dir, launch);
+        return removal_message_with_context(reason, report.exit.code(), context.as_deref());
     }
     if let Some(panic) = &report.panic {
         return diagnose_panic(kind, report.exit.code(), panic);
@@ -1199,17 +1419,17 @@ fn diagnose_exit(kind: Kind, report: &RunReport, root: &Path, data_dir: &Path) -
     diagnose_exit_code(kind, report.exit.code(), &tail)
 }
 
-/// VODKA stopped on an internal error of its own (a Rust panic). Those also
+/// Subzki runtime stopped on an internal error of its own (a Rust panic). Those also
 /// end with 0xC0000409 (a panic on a thread that cannot unwind) or exit code
 /// 101, which must not be reported as a VRAM, pagefile or GPU problem.
 fn diagnose_panic(kind: Kind, code: Option<i32>, panic: &str) -> String {
     let code = code.map(|raw| format!(" ({:#010x})", raw as u32)).unwrap_or_default();
     let mut at: String = panic.chars().take(160).collect();
-    if at.len() < panic.len() {
+    if panic.chars().count() > 160 {
         at.push('…');
     }
     format!(
-        "{} stopped on an internal Sub-Box error{code}: {at}. Check the Console and Open Logs Folder, and include the log in a bug report.",
+        "{} stopped on a Subzki runtime error{code}: {at}. Check the Console and Open Logs Folder, and include the log in a bug report.",
         kind.label()
     )
 }
@@ -1222,6 +1442,10 @@ fn host_removal_reason(line: &str) -> Option<u32> {
 }
 
 fn removal_message(reason: u32, exit: Option<i32>) -> String {
+    removal_message_with_context(reason, exit, None)
+}
+
+fn removal_message_with_context(reason: u32, exit: Option<i32>, context: Option<&str>) -> String {
     let name = match reason {
         0x887A_0005 => "DXGI_ERROR_DEVICE_REMOVED",
         0x887A_0006 => "DXGI_ERROR_DEVICE_HUNG",
@@ -1230,7 +1454,11 @@ fn removal_message(reason: u32, exit: Option<i32>) -> String {
     };
     let wrapper = exit.map(|v| v as u32).filter(|v| *v != reason)
         .map(|v| format!(" (process exit 0x{v:08X})")).unwrap_or_default();
-    format!("{name} 0x{reason:08X}{wrapper}. Please keep the latest log from Console → Open Logs Folder. Include the error, GPU, driver version, Frame Generation setting and scene in your report. Redact personal paths.")
+    let settings = context
+        .filter(|s| !s.is_empty())
+        .map(|s| format!(" Active settings: {s}."))
+        .unwrap_or_default();
+    format!("{name} 0x{reason:08X}{wrapper}.{settings} Please keep the latest log from Console → Open Logs Folder. Include the error, GPU, driver version, Frame Generation setting and scene in your report. Redact personal paths.")
 }
 
 fn diagnose_exit_code(kind: Kind, code: Option<i32>, crash_tail: &str) -> String {
@@ -1283,6 +1511,18 @@ fn diagnose_exit_code(kind: Kind, code: Option<i32>, crash_tail: &str) -> String
                 "Game Assertion / Breakpoint (0x80000003): Check data\\7952987A\\crashes.log for the +0x offset, or verify your game files.".into()
             }
         }
+        0xC000_0135 => {
+            "Missing DLL (0xC0000135): A required Windows or runtime DLL could not be found. Check Runtimes (VC++ Redistributable x64 / Direct3D 12 Agility SDK) and verify all files next to the Subzki executable.".into()
+        }
+        0xC000_007B => {
+            "Invalid image / architecture mismatch (0xC000007B): A 32-bit DLL or corrupted binary was loaded where 64-bit is required. Reinstall the VC++ x64 redistributable and verify the runtime folder.".into()
+        }
+        0xC000_0142 => {
+            "DLL initialization failed (0xC0000142): A graphics hook, overlay, or runtime DLL failed to initialize. Close overlays (RivaTuner/MSI Afterburner), check antivirus exclusions, and try disabling Built-in MFG-Unlocker.".into()
+        }
+        101 => {
+            "Subzki runtime stopped on a Rust panic (exit 101). Check Console → Open Logs Folder for the panic message and backtrace.".into()
+        }
         0xE06D_7363 => diagnose_cpp_exception(kind, crash_tail),
         78 => {
             "Unsupported GPU (exit 78): Your GPU does not support DirectX 12 Hardware Ray Tracing (DXR), which GTA VI requires (RTX 20-series / RX 6000-series or newer).".into()
@@ -1292,17 +1532,19 @@ fn diagnose_exit_code(kind: Kind, code: Option<i32>, crash_tail: &str) -> String
 }
 
 /// An unhandled C++ exception (0xE06D7363): thrown by the game or by a graphics
-/// component (driver, Streamline, frame generation). VODKA's crash line names
+/// component (driver, Streamline, frame generation). The runtime's crash line names
 /// what was thrown; it is shown, with a hint for the causes it points to.
 fn diagnose_cpp_exception(kind: Kind, crash_tail: &str) -> String {
     let lower = crash_tail.to_ascii_lowercase();
     let thrown = crash_tail
         .lines()
+        .rev()
         .find(|l| l.contains("0xe06d7363") || l.contains("0xE06D7363"))
         .and_then(|l| l.split_once("(C++ "))
         .map(|(_, rest)| rest.trim_end_matches(')').trim_end_matches(" thrown").to_owned());
     let said = crash_tail
         .lines()
+        .rev()
         .filter_map(|l| l.trim().strip_prefix("title said:"))
         .map(str::trim)
         .find(|l| !l.is_empty());
@@ -1326,7 +1568,7 @@ fn diagnose_cpp_exception(kind: Kind, crash_tail: &str) -> String {
     } else if lower.contains("sl.") || lower.contains("mfgunlocker") || lower.contains("nvngx") {
         "It came from DLSS / Frame Generation: turn off Built-in MFG-Unlocker or Frame Generation and update your NVIDIA driver."
     } else {
-        "Update your GPU driver, try with Frame Generation and Built-in MFG-Unlocker off, and click Play again. If it keeps happening, report it on GitHub with your logs (Console -> Open Logs Folder)."
+        "Update your GPU driver, try with Frame Generation and Built-in MFG-Unlocker off, and click Play again. If it keeps happening, keep your logs (Console -> Open Logs Folder) for troubleshooting."
     };
     message.push_str(hint);
     message
@@ -1379,9 +1621,28 @@ mod tests {
             Some(101),
             "panicked at crates\\larp-shader\\src\\emit\\bitcode\\opt.rs:4211:27:",
         );
-        assert!(text.contains("internal Sub-Box error (0x00000065)"));
+        assert!(text.contains("Subzki runtime error (0x00000065)"));
         assert!(text.contains("opt.rs:4211"));
         assert!(!text.contains("VRAM"));
+    }
+
+    #[test]
+    fn newest_crash_entry_prefers_latest_timestamp_and_richer_tie() {
+        let log = "\
+2026-12-18 10:00:00 unhandled exception 0xe06d7363 at KERNELBASE.dll+0x1 (C++ old thrown)
+title said: Old error
+
+2026-12-18 12:00:00 unhandled exception 0xe06d7363 at KERNELBASE.dll+0x2 (C++ poorer thrown)
+
+2026-12-18 12:00:00 unhandled exception 0xe06d7363 at KERNELBASE.dll+0x3 (C++ richer thrown)
+page fault address 0x0000000000000008
+title said: Newer error
+";
+        let picked = select_newest_crash_entry(log);
+        assert!(picked.contains("richer thrown"), "{picked}");
+        assert!(picked.contains("Newer error"), "{picked}");
+        let msg = diagnose_cpp_exception(Kind::Play, &picked);
+        assert!(msg.contains("Newer error"), "{msg}");
     }
 
     #[test]
