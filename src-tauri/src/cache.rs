@@ -531,7 +531,7 @@ pub fn compute_cache_identity(base: &Path, config: &Config) -> CacheIdentity {
         shader_replace_fingerprint,
         d3d12core_sha256,
         launcher_fingerprint,
-        fingerprint_note: "Launcher-side identity: runtime executable SHA-256 + shader-replace folder content fingerprint + D3D12Core.dll SHA-256 when present. It is not the runtime's internal BLAKE3 warm-manifest identity, which Sub-Box cannot derive.".into(),
+        fingerprint_note: "Launcher-side identity: runtime executable SHA-256 + shader-replace folder content fingerprint + D3D12Core.dll SHA-256 when present. It is not the runtime's internal BLAKE3 warm-manifest identity, which Sub-Box cannot derive. Note: Tequila v0.4.0 adds host_native_16bit() to translation_settings_for() (manifest.rs), so upgrading from v0.3.0 triggers a one-time shader recompile even when this launcher fingerprint is unchanged.".into(),
     }
 }
 
