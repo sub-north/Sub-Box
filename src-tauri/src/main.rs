@@ -323,6 +323,8 @@ async fn install_update(
 /// Community links the launcher may open. Only these fixed URLs are accepted.
 const COMMUNITY_LINKS: &[(&str, &str)] = &[
     // Legal attribution links (GPL-3.0 upstream projects) and vendor pages.
+    ("pushfps-release", "https://github.com/DosukaSOL/PushFPS-Native/releases/tag/v1.3.0"),
+    ("pushfps-repo", "https://github.com/DosukaSOL/PushFPS-Native"),
     ("upstream-vodka", "https://github.com/skuza-oss/vodka"),
     ("upstream-tequila", "https://github.com/recompdev/tequila"),
     ("nvidia-driver", "https://www.nvidia.com/en-us/geforce/drivers/"),

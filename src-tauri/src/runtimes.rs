@@ -25,6 +25,7 @@ const MAX_SCAN_FILES: usize = 5000;
 const SHADER_PACK_ID: &str = "shader-pack";
 const LATEWARP_ID: &str = "dlss-latewarp";
 const BCPACK_ID: &str = "bcpack";
+const PUSH_FPS_ID: &str = "pushfps-native";
 const LATEWARP_NAME: &str = "nvngx_latewarp.dll";
 const LATEWARP_OTA_ROOT: &str = r"C:\ProgramData\NVIDIA\NGX\models\latewarp";
 
@@ -86,6 +87,19 @@ const LINKS_NR: &[ComponentLink] = &[ComponentLink {
     label: "Release page",
     url: "https://github.com/ShyVortex/dlss-unlocked/releases/tag/NR-v0.10.11",
 }];
+const LINKS_PUSHFPS: &[ComponentLink] = &[
+    ComponentLink {
+        key: "pushfps-release",
+        label: "PushFPS Native 1.3.0 release",
+        url: "https://github.com/DosukaSOL/PushFPS-Native/releases/tag/v1.3.0",
+    },
+    ComponentLink {
+        key: "pushfps-repo",
+        label: "PushFPS Native repository (GPL-3.0)",
+        url: "https://github.com/DosukaSOL/PushFPS-Native",
+    },
+];
+
 const LINKS_LATEWARP: &[ComponentLink] = &[
     ComponentLink {
         key: "latewarp-release",
@@ -469,6 +483,21 @@ const PACKAGES: &[Package] = &[
             "4cd075c1602458f731480db39c8c84965fb15c36e77c5ecc3304a6c199a893d2",
         )],
     },
+    Package {
+        id: PUSH_FPS_ID,
+        title: "PushFPS Native 1.3.0",
+        detail: "Frame generation, native HDR and live settings layer (dxgi.dll).",
+        folder: "",
+        source: Source::Files {
+            base: "https://github.com/DosukaSOL/PushFPS-Native/releases/download/v1.3.0",
+        },
+        members: &[Member::new(
+            "dxgi.dll",
+            "pushfps-native-dxgi.dll",
+            "DA0A395D06C056BB497D61862728A8EC0DFB938ECB0545FB8C98E26158D11251",
+        )],
+    },
+
 ];
 
 struct Meta {
@@ -583,6 +612,14 @@ fn meta_for(id: &str) -> Meta {
             note: Some("Compiled into Subzki runtime builds. Upstream flags the table's GPL licence exception as unresolved, so Sub-Box does not host or copy bcpack-tables.bin."),
             location: Some("runtime .exe"),
             ..meta_base("shaders", "info")
+        },
+        PUSH_FPS_ID => Meta {
+            licence: "GNU GPL-3.0 (PushFPS Native)",
+            redistribution: "Official GitHub release download; not bundled in the launcher source",
+            links: LINKS_PUSHFPS,
+            note: Some("Included in all Sub-Box builds and the launcher Runtimes catalog: frame generation, native HDR and a live Ctrl+Shift+N settings menu (dxgi.dll beside the runtime exe). Single-player without anti-cheat only."),
+            location: Some("dxgi.dll beside the runtime exe"),
+            ..meta_base("framegen", "download")
         },
         _ => meta_base("core", "download"),
     }
@@ -2079,7 +2116,7 @@ mod tests {
                 .iter()
                 .filter(|item| item.action == "download" && !item.optional)
                 .count(),
-            9
+            10
         );
         for id in ["dlss-nr", "dlss-latewarp", "shader-pack", "bcpack"] {
             assert!(ids.contains(&id), "{id}");
@@ -2279,7 +2316,7 @@ mod tests {
                 .iter()
                 .filter(|item| item.action == "download" && !item.optional)
                 .count(),
-            9
+            10
         );
     }
 
