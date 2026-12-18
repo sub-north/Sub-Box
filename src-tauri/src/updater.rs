@@ -821,7 +821,7 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path) -> Res
         }
         Ok((launcher_bytes, installed))
     });
-    let (launcher_bytes, installed_tequila_exe) = match applied {
+    let (_launcher_bytes, installed_tequila_exe) = match applied {
         Ok(done) => done,
         Err(error) => {
             recover(&install_dir, None).context("Update failed and recovery needs a restart")?;
@@ -839,14 +839,9 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path) -> Res
         }
     }
 
-    let mut relaunch_target = current_exe.clone();
-    if let Some(new_launcher) = launcher_bytes {
-        let canonical_launcher = install_dir.join("sub-box-launcher.exe");
-        if canonical_launcher != current_exe {
-            let _ = write_atomic_file(&canonical_launcher, &new_launcher);
-            relaunch_target = canonical_launcher;
-        }
-    }
+    // The launcher was already replaced in place by self_replace_executable.
+    // Always relaunch the launcher's own path; never copy it into the runtime folder.
+    let relaunch_target = current_exe.clone();
 
     emit_progress(
         app,
