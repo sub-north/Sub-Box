@@ -1134,6 +1134,112 @@ pub fn clear_cache_core(config: &Config, request: &ClearCacheRequest) -> Result<
     Ok(cleared)
 }
 
+/// Compatibility classification between the active runtime/shader-replace
+/// fingerprint and the last launcher-stamped cache manifest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CacheCompatStatus {
+    Compatible,
+    RebuildRecommended,
+    Unknown,
+}
+
+/// Content-addressed shader-cache compatibility manifest (launcher-side SHA-256).
+///
+/// Distinct from the runtime's internal BLAKE3 `VICMAN02` / `VSH5` manifests.
+/// Never executes external or community repair scripts.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheCompatManifest {
+    pub status: CacheCompatStatus,
+    pub runtime_exe_sha256: Option<String>,
+    pub d3d12core_sha256: Option<String>,
+    pub shader_replace_fingerprint: Option<String>,
+    pub launcher_fingerprint: Option<String>,
+    pub stamped_fingerprint: Option<String>,
+    pub translator_pso_note: String,
+    pub cache_present: bool,
+    pub temp_files_found: u64,
+    pub recommendation: String,
+}
+
+pub fn build_compat_manifest(base: &Path, config: &Config) -> CacheCompatManifest {
+    let identity = compute_cache_identity(base, config);
+    let cache_root = config.paths.cache_dir.clone();
+    let cache_present = !cache_root.as_os_str().is_empty() && cache_root.is_dir();
+
+    let mut temp_files_found = 0u64;
+    let mut stamped_fingerprint = None;
+    if cache_present {
+        if let Ok(entries) = fs::read_dir(&cache_root) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if name.ends_with(".tmp") || name.ends_with(".part") {
+                    temp_files_found += 1;
+                }
+            }
+        }
+        let stamp_path = cache_root.join(".subbox-cache-stamp");
+        if stamp_path.is_file() {
+            if let Ok(text) = fs::read_to_string(&stamp_path) {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    stamped_fingerprint = Some(trimmed.to_owned());
+                }
+            }
+        }
+    }
+
+    let (status, recommendation) = match (&identity.launcher_fingerprint, &stamped_fingerprint) {
+        (Some(current), Some(stamped)) if current == stamped && temp_files_found == 0 => (
+            CacheCompatStatus::Compatible,
+            "Shader cache fingerprint matches the active runtime and shader-replace pack.".to_owned(),
+        ),
+        (Some(current), Some(stamped)) if current != stamped => (
+            CacheCompatStatus::RebuildRecommended,
+            "Runtime executable, D3D12Core.dll, or shader-replace fingerprint changed since the last cache stamp; clear & rebuild cache recommended.".to_owned(),
+        ),
+        (Some(_), Some(_)) => (
+            CacheCompatStatus::RebuildRecommended,
+            format!("Found {temp_files_found} leftover temporary file(s) in the cache root; safe internal cleanup or rebuild is recommended."),
+        ),
+        (None, _) => (
+            CacheCompatStatus::Unknown,
+            "Runtime executable not found; cannot compute cache compatibility fingerprint.".to_owned(),
+        ),
+        (Some(_), None) => (
+            CacheCompatStatus::Unknown,
+            "No launcher cache stamp found yet. Play or run Prepare Shaders to establish a compatibility baseline.".to_owned(),
+        ),
+    };
+
+    CacheCompatManifest {
+        status,
+        runtime_exe_sha256: identity.exe_sha256,
+        d3d12core_sha256: identity.d3d12core_sha256,
+        shader_replace_fingerprint: identity.shader_replace_fingerprint,
+        launcher_fingerprint: identity.launcher_fingerprint,
+        stamped_fingerprint,
+        translator_pso_note: "Launcher tracks SHA-256 build/pack identity only; the runtime validates its own BLAKE3 VICMAN02/VSH5 translator & PSO cache internally. No external scripts are ever executed.".to_owned(),
+        cache_present,
+        temp_files_found,
+        recommendation,
+    }
+}
+
+/// Read-only shader-cache integrity and compatibility verification command.
+/// Strictly internal: never modifies user files and never runs external scripts.
+#[tauri::command]
+pub async fn verify_cache_integrity(
+    state: State<'_, Launcher>,
+    config: Config,
+) -> Reply<CacheCompatManifest> {
+    let base = state.base.clone();
+    tauri::async_runtime::spawn_blocking(move || reply(Ok(build_compat_manifest(&base, &config))))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 pub async fn cache_status(state: State<'_, Launcher>, config: Config) -> Reply<CacheInventory> {
     let base = state.base.clone();

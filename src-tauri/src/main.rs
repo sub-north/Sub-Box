@@ -536,6 +536,7 @@ fn main() {
             cache::cache_status,
             cache::clear_cache,
             cache::open_cache_folder,
+            cache::verify_cache_integrity,
             capabilities::runtime_capabilities,
             saves::save_checkpoints_state,
             saves::create_save_checkpoint,
