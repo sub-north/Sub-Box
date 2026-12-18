@@ -146,6 +146,8 @@ struct Facts {
     nvidia_driver: Option<(u32, u32)>,
     /// Hardware (non-software) adapters.
     adapters: usize,
+    /// Pre-formatted display adapter summaries collected during the single DXGI pass.
+    adapter_summaries: Vec<String>,
     ram_gb: f64,
     /// Live kernel WDDM 2.7 hardware-scheduling state for the selected adapter.
     hags_live: Option<HagsLive>,
@@ -260,15 +262,43 @@ fn facts() -> Facts {
                 .filter(|(_, d)| d.DedicatedVideoMemory > 0 || matches!(d.VendorId, 0x10de | 0x1002 | 0x8086))
                 .collect();
             facts.adapters = hardware.len();
-            if let Some((adapter, desc)) = hardware.first() {
-                facts.gpu = String::from_utf16_lossy(&desc.Description).trim_end_matches('\0').to_owned();
-                facts.vendor = desc.VendorId;
-                facts.vram_gb = desc.DedicatedVideoMemory as f64 / (1u64 << 30) as f64;
-                facts.hags_live = query_hags_live(desc.AdapterLuid);
-                facts.gpu_upload_heaps = probe_gpu_upload_heaps(adapter);
-                if desc.VendorId == 0x10de {
-                    if let Ok(umd) = adapter.CheckInterfaceSupport(&IDXGIDevice::IID) {
-                        facts.nvidia_driver = Some(nvidia_version(umd as u64));
+            for (i, (adapter, desc)) in hardware.iter().enumerate() {
+                let name = String::from_utf16_lossy(&desc.Description)
+                    .trim_end_matches('\0')
+                    .to_owned();
+                let vendor_name = match desc.VendorId {
+                    0x10de => "NVIDIA",
+                    0x1002 => "AMD",
+                    0x8086 => "Intel",
+                    _ => "Other",
+                };
+                let vram_gb = desc.DedicatedVideoMemory as f64 / (1u64 << 30) as f64;
+                let umd = adapter.CheckInterfaceSupport(&IDXGIDevice::IID).ok().map(|v| v as u64);
+                let drv = match umd {
+                    Some(raw) if desc.VendorId == 0x10de => {
+                        let (major, minor) = nvidia_version(raw);
+                        format!("{major}.{minor:02}")
+                    }
+                    Some(raw) => {
+                        let a = (raw >> 48) & 0xffff;
+                        let b = (raw >> 32) & 0xffff;
+                        let c = (raw >> 16) & 0xffff;
+                        let d = raw & 0xffff;
+                        format!("{a}.{b}.{c}.{d}")
+                    }
+                    None => "unknown".into(),
+                };
+                facts
+                    .adapter_summaries
+                    .push(format!("{name} ({vendor_name}, {vram_gb:.1} GB, drv {drv})"));
+                if i == 0 {
+                    facts.gpu = name;
+                    facts.vendor = desc.VendorId;
+                    facts.vram_gb = vram_gb;
+                    facts.hags_live = query_hags_live(desc.AdapterLuid);
+                    facts.gpu_upload_heaps = probe_gpu_upload_heaps(adapter);
+                    if desc.VendorId == 0x10de {
+                        facts.nvidia_driver = umd.map(nvidia_version);
                     }
                 }
             }
@@ -917,25 +947,11 @@ fn check_vcredist(root: &Path) -> Check {
     }
 }
 
-fn check_adapter_drivers() -> Option<Check> {
-    let hw = crate::hardware::detect();
-    if hw.adapters.is_empty() {
+fn check_adapter_drivers(facts: &Facts) -> Option<Check> {
+    if facts.adapter_summaries.is_empty() {
         return None;
     }
-    let summary = hw
-        .adapters
-        .iter()
-        .map(|a| {
-            let vram_gb = a.vram_bytes as f64 / (1u64 << 30) as f64;
-            let drv = a
-                .nvidia_version
-                .as_deref()
-                .or(a.driver_version.as_deref())
-                .unwrap_or("unknown");
-            format!("{} ({}, {:.1} GB, drv {})", a.name, a.vendor, vram_gb, drv)
-        })
-        .collect::<Vec<_>>()
-        .join(" · ");
+    let summary = facts.adapter_summaries.join(" · ");
     Some(Check::new("adapter-drivers", "Display adapters & drivers", Status::Info, summary))
 }
 
@@ -945,7 +961,7 @@ pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) ->
     let procs = processes();
     let exe = &config.paths.larp_exe;
     let mut checks = vec![check_cpu_isa(), check_gpu(&facts)];
-    checks.extend(check_adapter_drivers());
+    checks.extend(check_adapter_drivers(&facts));
     checks.extend(check_driver(&facts));
     checks.extend(check_preset(&facts, console, texture));
     checks.push(check_pagefile(&facts));
