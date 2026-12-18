@@ -3,6 +3,7 @@
 mod bindings;
 mod builds;
 mod cache;
+mod capabilities;
 mod config;
 mod hardware;
 mod migrate;
@@ -535,6 +536,7 @@ fn main() {
             cache::cache_status,
             cache::clear_cache,
             cache::open_cache_folder,
+            capabilities::runtime_capabilities,
             saves::save_checkpoints_state,
             saves::create_save_checkpoint,
             saves::restore_save_checkpoint,
