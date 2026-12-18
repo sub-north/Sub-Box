@@ -10,6 +10,7 @@ mod mods;
 mod pcsetup;
 mod presets;
 mod process;
+mod profiles;
 mod runtimes;
 mod save_studio;
 mod saves;
@@ -524,6 +525,13 @@ fn main() {
             presets::save_preset,
             presets::reset_preset,
             presets::capture_custom_preset,
+            profiles::list_profiles,
+            profiles::create_profile,
+            profiles::rename_profile,
+            profiles::select_profile,
+            profiles::delete_profile,
+            profiles::export_profile,
+            profiles::import_profile,
             cache::cache_status,
             cache::clear_cache,
             cache::open_cache_folder,
