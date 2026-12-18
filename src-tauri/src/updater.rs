@@ -19,12 +19,11 @@ use zip::ZipArchive;
 
 use crate::{config::Config, process};
 
-/// GitHub `owner/repo` that publishes Sub-Box release archives. Empty by
-/// default: no Sub-Box release channel exists yet, so update checks report
-/// "not configured" instead of contacting an upstream project's releases.
+/// GitHub `owner/repo` that publishes Sub-Box release archives. Defaults to
+/// the public update channel; `SUB_BOX_UPDATE_REPO` can override it at build time.
 pub const REPO: &str = match option_env!("SUB_BOX_UPDATE_REPO") {
     Some(r) => r,
-    None => "",
+    None => "sub-north/Sub-Box-Updates",
 };
 
 /// Where releases are published when `SUB_BOX_UPDATE_REPO` is configured at build time.
@@ -56,8 +55,9 @@ pub const ASSET_NAME: &str = "sub-box-win64.zip";
 pub const CHECKSUMS_NAME: &str = "SHA256SUMS.txt";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Optional read-only token for a private update repository, from
+/// Optional read-only token for GitHub API rate limits or a private fork, from
 /// `SUB_BOX_UPDATE_TOKEN` or `%APPDATA%\dev.subbox.launcher\update-token.txt`.
+/// The public update channel needs no token.
 fn github_token() -> Option<String> {
     if let Ok(value) = std::env::var("SUB_BOX_UPDATE_TOKEN") {
         let token = value.trim();
