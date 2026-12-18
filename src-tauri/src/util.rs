@@ -60,6 +60,20 @@ pub fn resolve_shader_replace_dir(config: &Config, runtime_root: &Path) -> Optio
     candidate.is_dir().then_some(candidate)
 }
 
+/// Normalises a Windows path for case-insensitive comparison.
+pub fn normalize_path(path: &Path) -> String {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let text = absolute.to_string_lossy().replace('/', "\\");
+    let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+    text.trim_end_matches('\\').to_ascii_lowercase()
+}
+
+/// Returns `true` when both paths are non-empty and refer to the same
+/// normalised Windows path.
+pub fn same_path(a: &Path, b: &Path) -> bool {
+    !a.as_os_str().is_empty() && normalize_path(a) == normalize_path(b)
+}
+
 /// Returns the target `shader-replace` directory path even when it does not
 /// yet exist on disk.
 pub fn shader_replace_dir_or_default(runtime_root: &Path, override_dir: Option<&Path>) -> PathBuf {

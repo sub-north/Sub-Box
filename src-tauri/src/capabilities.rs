@@ -94,14 +94,7 @@ fn classify_family(exe_name: Option<&str>) -> &'static str {
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
-    let norm = |p: &Path| {
-        p.to_string_lossy()
-            .replace('/', "\\")
-            .trim_start_matches(r"\\?\")
-            .trim_end_matches('\\')
-            .to_ascii_lowercase()
-    };
-    !a.as_os_str().is_empty() && norm(a) == norm(b)
+    crate::util::same_path(a, b)
 }
 
 pub fn inspect_capabilities(base: &Path, config: &Config) -> RuntimeCapabilityManifest {

@@ -112,6 +112,7 @@ import type {
   SettingsTab,
   ShaderPackImportReport,
   ShaderStats,
+  SaveIsolationAudit,
   SprintMode,
   StoredLogLine,
   Tab,
@@ -223,6 +224,8 @@ let capabilityBusy = false
 let backupState: SaveState | undefined
 let backupError: string | undefined
 let backupBusy = false
+let saveIsolationAudit: SaveIsolationAudit | undefined
+let saveIsolationBusy = false
 let backupLabel = ''
 let backupConfirm: string | null = null
 let backupRequest = 0
@@ -4146,6 +4149,7 @@ function renderSaveBackups(options: { embedded?: boolean } = {}): string {
         <button type="button" class="btn sm primary" data-action="saves-backup-create"${busy || !hasLive ? ' disabled' : ''}>${icons.download}<span>Backup now</span></button>
         <button type="button" class="btn sm" data-action="saves-export"${busy || !hasLive ? ' disabled' : ''} title="Export live saves as a .zip save-profile archive">Export profile</button>
         <button type="button" class="btn sm" data-action="saves-import"${busy ? ' disabled' : ''} title="Import a save-profile archive as a new checkpoint">Import profile…</button>
+        <button type="button" class="btn sm" data-action="saves-isolation-check"${saveIsolationBusy ? ' disabled' : ''} title="Read-only check for foreign save or achievement folders outside your Data Directory">Check isolation</button>
         <button type="button" class="btn sm" data-action="saves-backup-refresh"${backupBusy ? ' disabled' : ''}>${icons.refresh}<span>Recheck</span></button>
       </div>`
       }
@@ -4155,6 +4159,11 @@ function renderSaveBackups(options: { embedded?: boolean } = {}): string {
       'Checkpoints are copied into the launcher profile folder (<code>save-checkpoints</code>), exports into <code>save-profiles</code>. An automatic checkpoint is taken before Play and before a build switch (skipped when the save tree is unchanged); restores always back up current saves first. Originals are never modified by a backup.',
     )}
     ${warningHtml.length ? `<div class="callout cache-warnings" role="note"><div class="callout-body"><span class="callout-icon">${icons.info}</span><div class="callout-text"><ul class="cache-warn-list">${warningHtml.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div></div></div>` : ''}
+    ${
+      saveIsolationAudit
+        ? `<div class="callout${saveIsolationAudit.isolated ? '' : ' cache-warnings'}" role="note"><div class="callout-body"><span class="callout-icon">${saveIsolationAudit.isolated ? icons.check : icons.info}</span><div class="callout-text"><strong>${saveIsolationAudit.isolated ? 'Save isolation OK' : 'Save isolation warning'}</strong> — ${esc(saveIsolationAudit.summary)}${saveIsolationAudit.findings.length ? `<ul class="cache-warn-list">${saveIsolationAudit.findings.map(f => `<li><strong>${esc(f.label)}:</strong> <code>${esc(f.path)}</code> · ${f.exists ? `${f.fileCount} file(s)` : 'not present'}${f.overlapsDataDir ? ' · <strong>OVERLAPS Data Directory</strong>' : ''}</li>`).join('')}</ul>` : ''}</div></div></div>`
+        : ''
+    }
     <section class="card" aria-label="Save checkpoints">${checkpointRows}</section>
     ${
       exportRows
@@ -6231,24 +6240,6 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       }
       break
     }
-    case 'profile-select': {
-      const select = el('profile-select') as HTMLSelectElement | null
-      const nextId = select?.value
-      if (!nextId || nextId === profileState.activeId) break
-      profileBusy = true
-      try {
-        const result = await selectProfile(nextId, config)
-        config = result.config
-        profileState = await listProfiles()
-        setNotice(`Switched to profile "${result.name}" (local paths & DLC preserved).`)
-      } catch (error) {
-        setNotice(error, true)
-      } finally {
-        profileBusy = false
-        if (tab === 'Settings') renderPane()
-      }
-      break
-    }
     case 'cache-select-clearable':
       if (!cacheInventory) break
       cacheSelected = cacheInventory.categories.filter(cat => cat.clearable && cat.exists).map(cat => cat.id)
@@ -6482,6 +6473,21 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
         backupBusy = false
         if (tab === 'Setup' || tab === 'Saves') renderPane()
         updateChrome()
+      }
+      break
+    }
+    case 'saves-isolation-check': {
+      if (saveIsolationBusy) break
+      saveIsolationBusy = true
+      if (tab === 'Setup' || tab === 'Saves') renderPane()
+      try {
+        saveIsolationAudit = await invoke<SaveIsolationAudit>('audit_save_isolation', { config })
+        setNotice(saveIsolationAudit.summary, !saveIsolationAudit.isolated)
+      } catch (error) {
+        setNotice(error, true)
+      } finally {
+        saveIsolationBusy = false
+        if (tab === 'Setup' || tab === 'Saves') renderPane()
       }
       break
     }

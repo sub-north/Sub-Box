@@ -82,14 +82,11 @@ fn modified_secs(meta: &fs::Metadata) -> Option<u64> {
 }
 
 fn normalize_path(path: &Path) -> String {
-    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
-    let text = absolute.to_string_lossy().replace('/', "\\");
-    let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
-    text.trim_end_matches('\\').to_ascii_lowercase()
+    crate::util::normalize_path(path)
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
-    !a.as_os_str().is_empty() && normalize_path(a) == normalize_path(b)
+    crate::util::same_path(a, b)
 }
 
 fn sha256_file(path: &Path, limit: u64) -> Result<String> {

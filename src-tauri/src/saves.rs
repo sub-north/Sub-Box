@@ -951,11 +951,7 @@ pub struct SaveIsolationAudit {
 }
 
 fn norm_for_compare(p: &Path) -> String {
-    p.to_string_lossy()
-        .replace('/', "\\")
-        .trim_start_matches(r"\\?\")
-        .trim_end_matches('\\')
-        .to_ascii_lowercase()
+    crate::util::normalize_path(p)
 }
 
 pub fn audit_save_isolation_core(data_dir: &Path) -> SaveIsolationAudit {
