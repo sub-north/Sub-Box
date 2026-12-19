@@ -247,3 +247,23 @@ Tequila v0.4.1 (`ae6837e`) introduced an experimental launcher-side `cpuProfile`
 - `custom` (default) — preserves manual `subrenderWorkers` and `asyncCompute` choices.
 
 Sub-Box already exposes `subrenderWorkers` and `asyncCompute` directly with the `>5` workers rule enforced by `review_workers` and the gated `asyncCompute` hint. No un-emitted env vars are added to `capabilities.rs` `MANAGED_ENV_VARS`.
+
+## 12. Pass 11 — Tequila v0.4.3 & VODKA v0.8.1 contract sync (recorded 2026-12-19)
+
+Upstream references: Tequila **v0.4.3** (`7c09631`, including `e3a51c1`, `0bda4d6`, `f1c2bf8`, `13d78c5`, `0adef6b`) and VODKA **v0.8.1** (`b6eba2c`/`1b58668`, `94ca6b8`, `#2835`, `#4317`). Static contract sync only: zero builds, tests, launches, downloads, or pushes. All Sub-Box branding, 9 built-in presets, `prewarm_reviewed` ≥40 GiB gate (32 GB DDR5 stays off), and `capabilities.rs` `MANAGED_ENV_VARS` (strictly the 32 vars emitted by `process.rs`) are preserved.
+
+### Tequila v0.4.3 env & CPU profile contracts (runtime-side; not added to `MANAGED_ENV_VARS`)
+
+| Env / Profile | Default / Semantics | Status / Notes |
+|---|---|---|
+| `LARP_HEAP_AHEAD` | Default **OFF** in Tequila v0.4.3 (`0bda4d6`); `=1` restores old behavior | Fixes NPC T-pose/A-pose regression |
+| `LARP_NR_DIRECT_LEGACY` | Allows openNR alongside FG + MFG Unlocker on RTX 20/30/40 (`0bda4d6`); `=0` restores pause | Surface with honest experimental label |
+| `LARP_DLSS_SANITIZE` | NaN/Inf color + motion-vector sanitize pass (`dlss/sanitize.rs`, `0bda4d6`) | **Experimental / unverified in-game** |
+| `LARP_MODS_KEEP_JOB_HOOKS` | Opt-in escape hatch to keep ASI mod job hooks (`0adef6b`; auto-disabled by default) | Medium risk when enabled |
+| `LARP_PINGPONG_EXCHANGE` | Default **OFF** per VODKA v0.8.0 (`#2835`); `=1` opt-in | **Rejected/Gated** (doubled/smeared Wave32 reflections on NVIDIA + irradiance slowdown) |
+| `hybrid_large` CPU profile | 24+T Intel P+E topology (matches i9-14900KF 24C/32T): **8 workers + Async Compute Off** (`13d78c5`) | Reference profile; Sub-Box exposes `subrenderWorkers` and `asyncCompute` directly |
+
+### RTX 40 Frame Generation safe guidance & DLSS Preset K vs M tradeoff
+
+- **RTX 40 FG safe guidance (`skuza-oss/vodka#4317`):** Repeated `0xC0000409`/`0xC0000005` crashes in `nvwgf2umx.dll` have been reported on RTX 40 with DLSS FG (driver `621.47`, especially with MFG Unlocker). Default to **native 2× DLSS FG without MFG Unlocker**, and keep FG easy to toggle off if crashes occur.
+- **DLSS SR Preset K vs M:** **Preset M** (default, DLSS 4.5) provides sharper fine detail and newer transformer reconstruction; **Preset K** is the lighter fallback on runtimes older than 310.4 or when preferring softer reconstruction. Ray Reconstruction uses E/F (`LARP_RR_PRESET`).

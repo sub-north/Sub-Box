@@ -111,7 +111,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'useMfgUnlocker',
     label: 'Built-in MFG-Unlocker',
-    description: 'Automatically unlocks native Streamline DLSS Frame Generation (2×–4×) on GeForce RTX 20/30/40 GPUs.',
+    description: 'Automatically unlocks native Streamline DLSS Frame Generation (2×–4×) on GeForce RTX 20/30/40 GPUs. On RTX 40, keeping MFG-Unlocker off and using native 2× DLSS FG is safer; turn FG off if nvwgf2umx.dll crashes occur (vodka#4317).',
     control: 'toggle',
   },
   {
@@ -235,7 +235,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'dlssPreset',
     label: 'DLSS Render Preset',
-    description: 'Transformer / CNN render preset for DLSS Super Resolution. Default is Preset M (DLSS 4.5); falls back to Preset K on runtimes older than 310.4. Ray Reconstruction uses E/F (LARP_RR_PRESET).',
+    description: 'Transformer / CNN render preset for DLSS Super Resolution. Default is Preset M (DLSS 4.5): sharper fine detail; Preset K is the lighter fallback on runtimes older than 310.4 or when preferring softer reconstruction. Ray Reconstruction uses E/F (LARP_RR_PRESET).',
     control: 'select',
     choices: [['default', 'Default (M)'], ...pairChoices('O', 'N', 'M', 'L', 'K', 'J', 'E', 'D', 'C', 'B', 'A')],
   },
@@ -525,7 +525,7 @@ export const friendlyDescriptions: Record<string, string> = {
   frame_rate: 'Target frame-rate cap. Leave Auto or pick 60 for smooth pacing.',
   upscaler: 'Render at a lower internal resolution and reconstruct cleanly with DLSS, FSR, or XeSS.',
   upscaler_mode: 'Higher quality renders more native pixels; Performance gives more FPS. Native / DLAA renders at full resolution for the best image (Series X only, needs the most VRAM).',
-  neural_rendering: 'Experimental DLSS 5 lighting and detail. Requires native Windows, a current driver and an active upscaler. Install the optional combined Neural Rendering package (NVIDIA-signed model for RTX 50 and hash-pinned openNR backend for RTX 20/30/40) in Runtimes. Uses more VRAM and reduces FPS.',
+  neural_rendering: 'Experimental DLSS 5 lighting and detail. Requires native Windows, a current driver and an active upscaler. Install the optional combined Neural Rendering package (NVIDIA-signed model for RTX 50 and hash-pinned openNR backend for RTX 20/30/40) in Runtimes. Tequila v0.4.3 allows openNR alongside FG (set LARP_NR_DIRECT_LEGACY=0 to restore the old pause). Uses more VRAM and reduces FPS.',
   neural_rendering_scale: 'Lower settings reduce GPU work and fine detail while keeping the display resolution unchanged.',
   frame_warp: 'Experimental camera correction just before display. Requires an RTX GPU, an upscaler and nvngx_latewarp.dll. Install the optional pinned 310.7 runtime on demand in Runtimes (third-party mirror; never bundled), or use a manual drop-in copy (still detected). Works with frame generation off or set to DLSS.',
   frame_warp_reach: 'Limits rotation per frame. Values above the default of 1.9° can smear the edges of the image.',
@@ -537,8 +537,8 @@ export const friendlyDescriptions: Record<string, string> = {
   ray_reconstruction: 'Replaces built-in spatial RT denoisers with NVIDIA DLSS Ray Reconstruction (Preset F). Requires nvngx_dlssd.dll in Runtimes.',
   upscaler_sharpening: 'Post-upscale sharpening strength (HDR-safe AMD RCAS/CAS for DLSS, built-in RCAS for FSR).',
   upscaler_sharpener: 'DLSS sharpening filter: RCAS prevents halos and damps RT grain (default); CAS adds extra micro-contrast pop.',
-  frame_generation: 'Inserts generated frames between rendered frames for smoother motion (FSR is 2×; XeSS is 2× on NVIDIA/AMD and up to 4× on Intel Arc).',
-  frame_generator: 'DLSS uses NVIDIA Streamline (2×–4×); FSR works on any GPU (2×); XeSS runs at 2× on NVIDIA/AMD and 2×–4× on Intel Arc.',
+  frame_generation: 'Inserts generated frames between rendered frames for smoother motion (FSR is 2×; XeSS is 2× on NVIDIA/AMD and up to 4× on Intel Arc). RTX 40 safe guidance: keep native 2× DLSS FG without MFG-Unlocker, and toggle FG off if nvwgf2umx.dll crashes occur (vodka#4317).',
+  frame_generator: 'DLSS uses NVIDIA Streamline (native 2× recommended on RTX 40 without MFG-Unlocker; vodka#4317 risk note); FSR works on any GPU (2×); XeSS runs at 2× on NVIDIA/AMD and 2×–4× on Intel Arc.',
   reflex: 'Reduces input latency, especially helpful with DLSS Frame Generation.',
   texture_detail: 'Lowering texture detail saves VRAM on 8 GB GPUs.',
   motion_blur: 'Camera and object motion blur.',
