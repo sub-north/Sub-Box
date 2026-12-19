@@ -442,7 +442,28 @@ fn open_logs(state: State<'_, Launcher>) -> Reply<()> {
 #[used]
 static BUILD_ID: &str = concat!("SUB-BOX-BUILD-ID:", env!("SUB_BOX_BUILD_ID"), ";");
 
+/// Restrict implicit DLL resolution to `%SystemRoot%\System32` so proxy or
+/// stale DLLs beside `sub-box.exe` cannot crash launcher startup.
+/// Provenance: VODKA `v0.8.1` (`b6eba2c`/`1b58668`).
+#[cfg(windows)]
+fn restrict_dll_search_path() {
+    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetDefaultDllDirectories(directory_flags: u32) -> i32;
+    }
+
+    // SAFETY: SetDefaultDllDirectories takes only a bitmask flag and is called
+    // at startup before any dynamic libraries are loaded by Tauri/WebView2.
+    unsafe {
+        let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+    }
+}
+
 fn main() {
+    #[cfg(windows)]
+    restrict_dll_search_path();
     std::hint::black_box(BUILD_ID);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
