@@ -267,3 +267,12 @@ Upstream references: Tequila **v0.4.3** (`7c09631`, including `e3a51c1`, `0bda4d
 
 - **RTX 40 FG safe guidance (`skuza-oss/vodka#4317`):** Repeated `0xC0000409`/`0xC0000005` crashes in `nvwgf2umx.dll` have been reported on RTX 40 with DLSS FG (driver `621.47`, especially with MFG Unlocker). Default to **native 2× DLSS FG without MFG Unlocker**, and keep FG easy to toggle off if crashes occur.
 - **DLSS SR Preset K vs M:** **Preset M** (default, DLSS 4.5) provides sharper fine detail and newer transformer reconstruction; **Preset K** is the lighter fallback on runtimes older than 310.4 or when preferring softer reconstruction. Ray Reconstruction uses E/F (`LARP_RR_PRESET`).
+
+## 13. Pass 13 — safety & readiness checks (recorded 2026-12-19)
+
+Inspired by VODKA `v0.8.0`/`v0.8.1` and `vilauncher` (`2.5.5` PR `#547`). Static mode only: zero builds, tests, launches, downloads, or pushes. No new Cargo/pnpm dependencies; Sub-Box branding, purple ribbon mark, and user preferences preserved.
+
+- **Runtime baseline note:** `rebase-tequila-v0.4.3` is now at **`20fe6c4`** with `P12-R01`, `P12-R02`, and 14 NVIDIA-gated Xiaohu `v3.3.10` shaders.
+- **Build metadata / schema mismatch (`src-tauri/src/capabilities.rs`):** Builds on existing `active-build-drift`, `fg-stack-conflict`, `unknown-prepare-mode`, and `profiles.rs` `SCHEMA_VERSION` checks by adding read-only `check_build_metadata` for `candidate.json` next to the runtime executable (warns on invalid JSON, `schema`/`schemaVersion != 1`, or `sha256` mismatch against `builds.json`).
+- **Pagefile / low commit-charge headroom (`src-tauri/src/pcsetup.rs`):** Extends the existing `check_pagefile` (36 GB floor, `os error 1455`, `<20 GB` free managed check) with a Quad Prewarm + heavy RT commit warning when `quad_prewarm` is enabled on `<= 32 GB` RAM (`<32 GB` free managed or `<64 GB` total custom commit limit).
+- **Missing runner binary quarantine hint (`src-tauri/src/process.rs`, `src-tauri/src/capabilities.rs`):** When a configured `.exe` is suddenly missing from an existing parent folder, `runtime_dir` and `runtime-missing` advise checking Windows Security (Protection history) or antivirus quarantine, or re-importing the build. Read-only plain-English guidance only; never disables Defender or modifies security settings.

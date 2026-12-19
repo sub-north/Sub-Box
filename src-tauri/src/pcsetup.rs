@@ -411,13 +411,14 @@ fn managed_pagefile_drives(paging_files: &str, existing: Option<&str>, sys_drive
     drives
 }
 
-fn check_pagefile(facts: &Facts) -> Check {
+fn check_pagefile(facts: &Facts, quad_prewarm: bool) -> Check {
     let title = "Windows pagefile";
     let raw = reg_value(MEMORY_KEY, "PagingFiles");
     let state = raw.as_deref().map(parse_pagefile);
     let ram_mb = (facts.ram_gb.max(0.0) * 1024.0) as u64;
     let min_commit_mb: u64 = 36 * 1024;
     let wanted_mb = min_commit_mb.saturating_sub(ram_mb).max(16 * 1024);
+    let heavy_commit = quad_prewarm && ram_mb <= 32 * 1024;
     let sys_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
     match state {
         Some(Pagefile::Managed) => {
@@ -438,9 +439,34 @@ fn check_pagefile(facts: &Facts) -> Check {
                         "System managed, but only {free:.1} GB free on {drive} — Windows needs ~20 GB free to grow the pagefile or the game can crash with os error 1455."
                     ),
                 )
+            } else if heavy_commit
+                && let Some((drive, free)) = best
+                && free < 32.0
+            {
+                Check::new(
+                    "pagefile",
+                    title,
+                    Status::Warn,
+                    format!(
+                        "System managed with {free:.1} GB free on {drive}. With Quad Prewarm and heavy RT on 32 GB RAM or less, keep at least ~32 GB free so commit charge has headroom."
+                    ),
+                )
             } else {
                 Check::new("pagefile", title, Status::Ok, "System managed: Windows grows it when the game needs more memory.")
             }
+        }
+        Some(Pagefile::Custom(mb)) if mb >= wanted_mb && heavy_commit && ram_mb + mb < 64 * 1024 => {
+            Check::new(
+                "pagefile",
+                title,
+                Status::Warn,
+                format!(
+                    "Custom, up to {} GB (commit limit ~{} GB). Quad Prewarm and heavy RT on 32 GB RAM or less can hit low commit charge — use System Managed or turn Quad Prewarm off.",
+                    mb / 1024,
+                    (ram_mb + mb) / 1024
+                ),
+            )
+            .fix("Set to System Managed", true, true)
         }
         Some(Pagefile::Custom(mb)) if mb >= wanted_mb => {
             Check::new("pagefile", title, Status::Ok, format!("Custom, up to {} GB.", mb / 1024))
@@ -964,7 +990,7 @@ pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) ->
     checks.extend(check_adapter_drivers(&facts));
     checks.extend(check_driver(&facts));
     checks.extend(check_preset(&facts, console, texture));
-    checks.push(check_pagefile(&facts));
+    checks.push(check_pagefile(&facts, config.launch.quad_prewarm));
     checks.extend(check_nvprofile(&facts, exe, root));
     checks.extend(check_gpu_preference(&facts, exe));
     checks.extend(check_hags(&facts));

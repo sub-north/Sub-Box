@@ -198,6 +198,17 @@ fn ensure_nvprofile(exe: &Path, root: &Path, output: &mut Output) {
 }
 
 pub fn runtime_dir(exe: &Path) -> Result<PathBuf> {
+    let missing_in_existing_dir = !exe.as_os_str().is_empty()
+        && exe
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        && exe.parent().is_some_and(Path::is_dir)
+        && !exe.is_file();
+    ensure!(
+        !missing_in_existing_dir,
+        "The configured runtime executable is missing ({}). If it was there previously, check Windows Security (Protection history) or your antivirus quarantine to see whether it was moved or removed — or re-select/re-import a build in Builds.",
+        exe.display()
+    );
     config::validate_path("larpExe", exe)?;
     Ok(exe
         .parent()

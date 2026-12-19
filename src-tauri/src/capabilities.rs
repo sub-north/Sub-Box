@@ -97,6 +97,67 @@ fn same_path(a: &Path, b: &Path) -> bool {
     crate::util::same_path(a, b)
 }
 
+const EXPECTED_BUILD_META_SCHEMA: u64 = 1;
+
+fn check_build_metadata(
+    root: &Path,
+    registered: Option<&crate::builds::BuildRecord>,
+    drift_findings: &mut Vec<DriftFinding>,
+) {
+    let meta_path = root.join("candidate.json");
+    if !meta_path.is_file() {
+        return;
+    }
+    let Ok(raw) = std::fs::read_to_string(&meta_path) else {
+        return;
+    };
+    let Ok(meta) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        drift_findings.push(DriftFinding {
+            severity: "warn",
+            code: "build-metadata-invalid",
+            message: "Runtime build metadata (candidate.json) could not be parsed as valid JSON."
+                .into(),
+            remediation:
+                "Re-import the runtime build or check candidate.json next to the executable.",
+        });
+        return;
+    };
+    let schema = meta
+        .get("schema")
+        .or_else(|| meta.get("schemaVersion"))
+        .and_then(|v| v.as_u64());
+    if let Some(found) = schema
+        && found != EXPECTED_BUILD_META_SCHEMA
+    {
+        drift_findings.push(DriftFinding {
+            severity: "warn",
+            code: "build-metadata-schema-mismatch",
+            message: format!(
+                "Runtime build metadata schema ({found}) does not match expected schema ({EXPECTED_BUILD_META_SCHEMA})."
+            ),
+            remediation:
+                "Update Sub-Box or re-import a compatible runtime build so launcher and core metadata stay aligned.",
+        });
+    }
+    if let Some(record) = registered
+        && let Some(meta_hash) = meta
+            .get("sha256")
+            .or_else(|| meta.get("exe_sha256"))
+            .and_then(|v| v.as_str())
+        && !meta_hash.trim().is_empty()
+        && !meta_hash.eq_ignore_ascii_case(&record.exe_sha256)
+    {
+        drift_findings.push(DriftFinding {
+            severity: "warn",
+            code: "build-metadata-hash-mismatch",
+            message: "Runtime candidate.json SHA-256 differs from the hash recorded in builds.json."
+                .into(),
+            remediation:
+                "Re-import or verify the active build in Builds before launching.",
+        });
+    }
+}
+
 pub fn inspect_capabilities(base: &Path, config: &Config) -> RuntimeCapabilityManifest {
     let exe = &config.paths.larp_exe;
     let runtime_present = exe.is_file();
@@ -115,11 +176,23 @@ pub fn inspect_capabilities(base: &Path, config: &Config) -> RuntimeCapabilityMa
     let mut drift_findings = Vec::new();
 
     if !runtime_present {
+        let parent_exists = exe.parent().is_some_and(Path::is_dir);
         drift_findings.push(DriftFinding {
             severity: "warn",
             code: "runtime-missing",
-            message: "Configured runtime executable was not found on disk.".into(),
-            remediation: "Select or import a valid runtime build in Builds or Settings -> Game & Paths.",
+            message: if parent_exists {
+                format!(
+                    "Configured runtime executable ({}) is missing from its folder. If it was present before, Windows Security or antivirus quarantine may have removed it.",
+                    exe.display()
+                )
+            } else {
+                "Configured runtime executable was not found on disk.".into()
+            },
+            remediation: if parent_exists {
+                "Check Windows Security Protection history (or your antivirus quarantine), or re-select/re-import the build in Builds."
+            } else {
+                "Select or import a valid runtime build in Builds or Settings -> Game & Paths."
+            },
         });
     } else if let Some(reg) = registry.as_ref() {
         if let Some(active_id) = reg.active_id.as_deref() {
@@ -136,6 +209,7 @@ pub fn inspect_capabilities(base: &Path, config: &Config) -> RuntimeCapabilityMa
 
     if runtime_present {
         let root = exe.parent().unwrap_or_else(|| Path::new("."));
+        check_build_metadata(root, registered, &mut drift_findings);
         let pushfps_dxgi = root.join("dxgi.dll").is_file();
         if pushfps_dxgi && config.launch.use_mfg_unlocker {
             drift_findings.push(DriftFinding {
