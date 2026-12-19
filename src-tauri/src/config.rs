@@ -348,8 +348,8 @@ impl Config {
                             "launcher: LOD quad prewarm turned off once because system RAM is below 40 GiB \
                              (Tequila 0.4.1 threshold); re-enable it explicitly to keep it on"
                         );
+                        dirty = true;
                     }
-                    dirty = true;
                 }
                 if config.launch.rt != "hardware" {
                     config.launch.rt = "hardware".into();
