@@ -1028,6 +1028,107 @@ pub fn audit_save_isolation_core(data_dir: &Path) -> SaveIsolationAudit {
     }
 }
 
+/// Storage layout classification for version-aware save discovery (XSEmu v0.7.9-inspired).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SaveStorageKind {
+    SharedAppData,
+    LegacyPackageLocal,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveDiscoveryLocation {
+    pub kind: SaveStorageKind,
+    pub path: PathBuf,
+    pub exists: bool,
+    pub file_count: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveDiscoveryReport {
+    pub primary: Option<SaveDiscoveryLocation>,
+    pub locations: Vec<SaveDiscoveryLocation>,
+    pub note: String,
+}
+
+/// Read-only discovery across shared app-data storage (`<data_dir>/7952987A/saves`)
+/// and legacy package-local storage (`<runtime_dir>/data/7952987A/saves` or `<runtime_dir>/saves`).
+/// Never overwrites, copies, or moves user saves.
+pub fn discover_save_locations(data_dir: &Path, runtime_dir: Option<&Path>) -> SaveDiscoveryReport {
+    let mut locations = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    let mut push_candidate = |kind: SaveStorageKind, path: PathBuf| {
+        if path.as_os_str().is_empty() {
+            return;
+        }
+        let norm = norm_for_compare(&path);
+        if !seen.insert(norm) {
+            return;
+        }
+        let exists = path.is_dir();
+        let file_count = if exists {
+            measure_tree(&path).map(|m| m.files).unwrap_or(0)
+        } else {
+            0
+        };
+        locations.push(SaveDiscoveryLocation {
+            kind,
+            path,
+            exists,
+            file_count,
+        });
+    };
+
+    if !data_dir.as_os_str().is_empty() {
+        push_candidate(SaveStorageKind::SharedAppData, saves_dir_for(data_dir));
+    }
+    if let Some(root) = runtime_dir {
+        push_candidate(
+            SaveStorageKind::LegacyPackageLocal,
+            root.join("data").join(TITLE).join("saves"),
+        );
+        push_candidate(SaveStorageKind::LegacyPackageLocal, root.join("saves"));
+    }
+
+    let primary = locations
+        .iter()
+        .find(|loc| loc.kind == SaveStorageKind::SharedAppData && loc.exists && loc.file_count > 0)
+        .or_else(|| locations.iter().find(|loc| loc.exists && loc.file_count > 0))
+        .or_else(|| locations.iter().find(|loc| loc.kind == SaveStorageKind::SharedAppData))
+        .cloned();
+
+    let legacy_with_files = locations
+        .iter()
+        .filter(|loc| loc.kind == SaveStorageKind::LegacyPackageLocal && loc.exists && loc.file_count > 0)
+        .count();
+    let shared_exists = locations
+        .iter()
+        .any(|loc| loc.kind == SaveStorageKind::SharedAppData && loc.exists);
+
+    let note = if legacy_with_files > 0 && shared_exists {
+        format!(
+            "Shared app-data saves are active; {legacy_with_files} legacy package-local save folder(s) were also detected and left untouched."
+        )
+    } else if legacy_with_files > 0 {
+        format!(
+            "Detected {legacy_with_files} legacy package-local save folder(s). Read-only check; no saves were moved or overwritten."
+        )
+    } else if shared_exists {
+        "Using shared app-data save storage; no legacy package-local save folders detected.".to_owned()
+    } else {
+        "No existing saves found in shared app-data or legacy package-local storage.".to_owned()
+    };
+
+    SaveDiscoveryReport {
+        primary,
+        locations,
+        note,
+    }
+}
+
 /// Read-only save-path isolation audit. Never deletes, moves, or modifies files.
 #[tauri::command]
 pub fn audit_save_isolation(config: Config) -> Reply<SaveIsolationAudit> {
@@ -1263,5 +1364,31 @@ mod tests {
         // Missing data dir warning.
         let state = saves_state(&base, Path::new(""));
         assert!(state.warnings.iter().any(|w| w.contains("Data Directory is not set")));
+    }
+
+    #[test]
+    fn discover_save_locations_reports_shared_and_legacy_read_only() {
+        let (temp, _base, data) = setup();
+        let runtime = temp.path().join("runtime");
+        let legacy = runtime.join("data").join(TITLE).join("saves");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("legacy.dat"), b"old").unwrap();
+
+        let report = discover_save_locations(&data, Some(&runtime));
+        assert_eq!(report.locations.len(), 3);
+        assert!(report.note.contains("legacy package-local"), "{}", report.note);
+        assert_eq!(
+            report.primary.as_ref().map(|p| p.kind),
+            Some(SaveStorageKind::LegacyPackageLocal)
+        );
+        assert!(legacy.join("legacy.dat").is_file(), "discovery must not move legacy saves");
+
+        write_save(&data, "SARC0001~slot", b"shared");
+        let report_both = discover_save_locations(&data, Some(&runtime));
+        assert_eq!(
+            report_both.primary.as_ref().map(|p| p.kind),
+            Some(SaveStorageKind::SharedAppData)
+        );
+        assert!(legacy.join("legacy.dat").is_file(), "discovery must not overwrite or remove legacy saves");
     }
 }

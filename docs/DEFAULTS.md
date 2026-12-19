@@ -276,3 +276,14 @@ Inspired by VODKA `v0.8.0`/`v0.8.1` and `vilauncher` (`2.5.5` PR `#547`). Static
 - **Build metadata / schema mismatch (`src-tauri/src/capabilities.rs`):** Builds on existing `active-build-drift`, `fg-stack-conflict`, `unknown-prepare-mode`, and `profiles.rs` `SCHEMA_VERSION` checks by adding read-only `check_build_metadata` for `candidate.json` next to the runtime executable (warns on invalid JSON, `schema`/`schemaVersion != 1`, or `sha256` mismatch against `builds.json`).
 - **Pagefile / low commit-charge headroom (`src-tauri/src/pcsetup.rs`):** Extends the existing `check_pagefile` (36 GB floor, `os error 1455`, `<20 GB` free managed check) with a Quad Prewarm + heavy RT commit warning when `quad_prewarm` is enabled on `<= 32 GB` RAM (`<32 GB` free managed or `<64 GB` total custom commit limit).
 - **Missing runner binary quarantine hint (`src-tauri/src/process.rs`, `src-tauri/src/capabilities.rs`):** When a configured `.exe` is suddenly missing from an existing parent folder, `runtime_dir` and `runtime-missing` advise checking Windows Security (Protection history) or antivirus quarantine, or re-importing the build. Read-only plain-English guidance only; never disables Defender or modifies security settings.
+
+## 14. Pass 14 — XSEmu v0.7.9-inspired lifecycle & save-isolation notes (recorded 2026-12-19)
+
+Static edits only: zero builds, tests, launches, downloads, or pushes. No new Cargo/pnpm dependencies; Sub-Box branding, purple ribbon mark, and user preferences preserved.
+
+- **Pass 13 runtime sync (baseline SHA `4fb8642`):**
+  - **`P13-R01`:** DirectStorage zlib retry hardening.
+  - **`P13-R02`:** Shadow `FastSet`/`FastMap` lookup optimization.
+  - **`P13-R03`:** Opt-in `LARP_FRAME_CATCH_UP=1` runtime switch (not added to `capabilities.rs` `MANAGED_ENV_VARS` because `process.rs` does not emit it).
+- **3-state runner lifecycle helper (`src-tauri/src/capabilities.rs`):** Adds `InstallHealth` (`installed` / `missing` / `corrupt`), `UpstreamAvailability` (`available` / `withdrawn` / `unknown`), `RunnerLifecycle`, `classify_runner_health`, and `runner_lifecycle`. Withdrawn runners preserve user saves and settings (`preserves_user_data = true`) while disabling `can_install`, `can_repair`, and `can_update`.
+- **Version-aware save discovery (`src-tauri/src/saves.rs`):** Adds read-only `discover_save_locations(data_dir, runtime_dir)` checking shared app-data storage (`<data_dir>/7952987A/saves`) and legacy package-local storage (`<runtime_dir>/data/7952987A/saves`, `<runtime_dir>/saves`) without overwriting, copying, or moving user saves.

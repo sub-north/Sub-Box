@@ -277,10 +277,122 @@ pub fn inspect_capabilities(base: &Path, config: &Config) -> RuntimeCapabilityMa
     }
 }
 
+/// Installation health of a runner executable on disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallHealth {
+    Installed,
+    Missing,
+    Corrupt,
+}
+
+/// Upstream catalog availability of a runner release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpstreamAvailability {
+    Available,
+    Withdrawn,
+    Unknown,
+}
+
+/// Separated 3-state runner lifecycle view (XSEmu v0.7.9-inspired).
+/// Withdrawn runners keep saves/settings untouched while disabling unavailable actions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerLifecycle {
+    pub health: InstallHealth,
+    pub availability: UpstreamAvailability,
+    pub can_install: bool,
+    pub can_repair: bool,
+    pub can_update: bool,
+    pub preserves_user_data: bool,
+}
+
+/// Classifies local installation health without consulting upstream availability.
+pub fn classify_runner_health(
+    runtime_present: bool,
+    metadata_invalid: bool,
+    hash_mismatch: bool,
+) -> InstallHealth {
+    if !runtime_present {
+        InstallHealth::Missing
+    } else if metadata_invalid || hash_mismatch {
+        InstallHealth::Corrupt
+    } else {
+        InstallHealth::Installed
+    }
+}
+
+/// Derives allowed lifecycle actions from separated health and upstream availability.
+pub fn runner_lifecycle(
+    health: InstallHealth,
+    availability: UpstreamAvailability,
+    update_available: bool,
+) -> RunnerLifecycle {
+    let upstream_ok = availability == UpstreamAvailability::Available;
+    RunnerLifecycle {
+        health,
+        availability,
+        can_install: upstream_ok && health == InstallHealth::Missing,
+        can_repair: upstream_ok && health == InstallHealth::Corrupt,
+        can_update: upstream_ok && health == InstallHealth::Installed && update_available,
+        preserves_user_data: true,
+    }
+}
+
 #[tauri::command]
 pub fn runtime_capabilities(
     state: State<'_, Launcher>,
     config: Config,
 ) -> Reply<RuntimeCapabilityManifest> {
     reply(Ok(inspect_capabilities(&state.base, &config)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lifecycle_separates_health_availability_and_actions() {
+        assert_eq!(classify_runner_health(false, false, false), InstallHealth::Missing);
+        assert_eq!(classify_runner_health(true, true, false), InstallHealth::Corrupt);
+        assert_eq!(classify_runner_health(true, false, true), InstallHealth::Corrupt);
+        assert_eq!(classify_runner_health(true, false, false), InstallHealth::Installed);
+
+        let withdrawn = runner_lifecycle(
+            InstallHealth::Installed,
+            UpstreamAvailability::Withdrawn,
+            true,
+        );
+        assert!(!withdrawn.can_install);
+        assert!(!withdrawn.can_repair);
+        assert!(!withdrawn.can_update);
+        assert!(withdrawn.preserves_user_data);
+
+        let missing_avail = runner_lifecycle(
+            InstallHealth::Missing,
+            UpstreamAvailability::Available,
+            false,
+        );
+        assert!(missing_avail.can_install);
+        assert!(!missing_avail.can_repair);
+        assert!(!missing_avail.can_update);
+
+        let corrupt_avail = runner_lifecycle(
+            InstallHealth::Corrupt,
+            UpstreamAvailability::Available,
+            true,
+        );
+        assert!(!corrupt_avail.can_install);
+        assert!(corrupt_avail.can_repair);
+        assert!(!corrupt_avail.can_update);
+
+        let installed_unknown = runner_lifecycle(
+            InstallHealth::Installed,
+            UpstreamAvailability::Unknown,
+            true,
+        );
+        assert!(!installed_unknown.can_update);
+        assert!(installed_unknown.preserves_user_data);
+    }
 }
