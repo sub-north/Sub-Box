@@ -560,6 +560,9 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
             _ => {}
         }
     }
+    // Keep `LARP_RESOLUTION` unset for Auto (`default`), including with
+    // `LARP_ULTRAWIDE=1`, so native 3440x1440+ monitors are never clamped down
+    // to a smaller 16:9 preset (VODKA v0.8.1 94ca6b8).
     if launch.resolution != DEFAULT {
         let resolution = SETTINGS.iter().find(|def| def.key == "resolution").unwrap();
         child.env(resolution.env.unwrap(), &launch.resolution);

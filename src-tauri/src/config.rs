@@ -395,6 +395,25 @@ impl Config {
     }
 }
 
+/// Returns `true` for explicit `WxH` ultrawide/high-resolution strings
+/// (e.g. `3440x1440`, `3840x1600`, `5120x1440`, `7680x2160`) so ultrawide
+/// displays at or above `3440×1440` are never clamped down to 16:9 presets.
+/// Provenance: VODKA `v0.8.1` (`94ca6b8`).
+fn is_ultrawide_resolution(value: &str) -> bool {
+    let Some((w, h)) = value.split_once('x') else {
+        return false;
+    };
+    let (Ok(width), Ok(height)) = (w.parse::<u32>(), h.parse::<u32>()) else {
+        return false;
+    };
+    w.bytes().all(|b| b.is_ascii_digit())
+        && h.bytes().all(|b| b.is_ascii_digit())
+        && width >= 2560
+        && height >= 1080
+        && width <= 15360
+        && height <= 8640
+}
+
 /// Validates launcher-side launch option values (shared by `Config::validate`
 /// and preset validation).
 pub fn validate_launch(options: &LaunchOptions) -> Result<()> {
@@ -410,7 +429,8 @@ pub fn validate_launch(options: &LaunchOptions) -> Result<()> {
                         .choices
                         .iter()
                         .any(|choice| choice.text == options.resolution)
-            }),
+            })
+            || (options.ultrawide && is_ultrawide_resolution(&options.resolution)),
         "Choose a supported resolution"
     );
     ensure!(
@@ -824,6 +844,29 @@ mod tests {
         };
         assert!(migrate_core_exe(&mut paths, None));
         assert_eq!(paths.larp_exe, subzki);
+    }
+
+    #[test]
+    fn ultrawide_and_auto_resolutions_are_not_clamped() {
+        let mut opts = LaunchOptions::default();
+        opts.ultrawide = true;
+        opts.resolution = DEFAULT.into();
+        assert!(validate_launch(&opts).is_ok());
+
+        for res in ["3440x1440", "3840x1600", "5120x1440", "7680x2160"] {
+            opts.resolution = res.into();
+            assert!(validate_launch(&opts).is_ok(), "{res} should be accepted when ultrawide is on");
+        }
+
+        opts.resolution = "5120x1440".into();
+        opts.ultrawide = false;
+        assert!(validate_launch(&opts).is_err(), "unlisted ultrawide size requires ultrawide=true");
+
+        opts.ultrawide = true;
+        for bad in ["1280x720x2", "abcxdef", "0x0", "3440x"] {
+            opts.resolution = bad.into();
+            assert!(validate_launch(&opts).is_err(), "{bad} must be rejected");
+        }
     }
 
     #[test]
