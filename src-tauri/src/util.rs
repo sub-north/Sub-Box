@@ -7,9 +7,24 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::config::Config;
+
+/// Dependency and release safety metadata aligned with XSEmu v0.7.8 policy.
+///
+/// Security invariant: Sub-Box never downloads or executes remote/community
+/// repair scripts (PowerShell, batch, or unsigned installers/binaries). All
+/// package downloads and launcher updates are strictly SHA-256 verified.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageSafetyMeta {
+    pub terms_key: &'static str,
+    pub broken_versions: &'static [&'static str],
+    pub superseded_versions: &'static [&'static str],
+    pub clear_on_version_change: bool,
+}
 
 /// Computes a lowercase hex SHA-256 digest from `reader`, optionally enforcing
 /// a maximum byte count (`limit`).

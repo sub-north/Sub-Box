@@ -51,19 +51,7 @@ impl Source {
         }
     }
 }
-/// Release update safety policy (XSEmu v0.7.8 policy alignment).
-///
-/// Security invariant: Sub-Box never downloads or executes remote or community
-/// repair scripts (PowerShell, batch, or unsigned binaries). Updates only apply
-/// verified release archives whose SHA-256 matches `SHA256SUMS.txt`.
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PackageSafetyMeta {
-    pub terms_key: &'static str,
-    pub broken_versions: &'static [&'static str],
-    pub superseded_versions: &'static [&'static str],
-    pub clear_on_version_change: bool,
-}
+pub use crate::util::PackageSafetyMeta;
 
 pub const LAUNCHER_SAFETY_META: PackageSafetyMeta = PackageSafetyMeta {
     terms_key: "sub-box-launcher-release",

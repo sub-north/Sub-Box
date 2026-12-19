@@ -635,19 +635,7 @@ enum State {
     Partial,
 }
 
-/// Dependency safety metadata modeled after XSEmu v0.7.8 policy.
-///
-/// Security invariant: Sub-Box never downloads or executes remote/community
-/// repair scripts (PowerShell, batch, or unsigned installers). All package
-/// downloads are hash-pinned and strictly validated against SHA-256 digests.
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PackageSafetyMeta {
-    pub terms_key: &'static str,
-    pub broken_versions: &'static [&'static str],
-    pub superseded_versions: &'static [&'static str],
-    pub clear_on_version_change: bool,
-}
+pub use crate::util::PackageSafetyMeta;
 
 pub fn safety_meta(id: &str) -> PackageSafetyMeta {
     match id {
