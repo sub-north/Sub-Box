@@ -5879,7 +5879,7 @@ function renderSandboxSlotCard(): string {
         </div>
         <div class="runtimes-top-actions">
           <button type="button" class="btn sm primary" data-action="saves-sandbox-create"${sandboxBusy || detached ? ' disabled' : ''}>
-            ${icons.save}<span>Create / Backup</span>
+            ${icons.saves}<span>Create / Backup</span>
           </button>
           <button type="button" class="btn sm" data-action="saves-sandbox-editor"${sandboxBusy ? ' disabled' : ''}>
             ${icons.folder}<span>Open Save Editor</span>
