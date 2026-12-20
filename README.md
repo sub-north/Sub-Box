@@ -1,10 +1,10 @@
-# Sub-Box launcher
+# Sub-Box Launcher
 
-Sub-Box is the native Windows launcher and management UI for the Subzki runtime (GTA VI compatibility project). This repository is the Sub-Box launcher project, derived from the Tequila launcher source (`tequila-main/launcher/`, Tequila pre-0.3.0, GPL-3.0). Pass 5 syncs the vendored settings schema and compatible launcher additions with Tequila **v0.3.0** (`18c679df`, inspected at `main` `49973e7f`, GPL-3.0-or-later) while keeping Sub-Box identity/theme/presets and the Subzki DLSS Quality default.
+Sub-Box is the native Windows launcher and management UI for the **Subzki** runtime (GTA VI compatibility project), built with **Tauri 2 (Rust) + vanilla TypeScript/Vite** (no Electron). Supports native `3440×1440` (21:9, 180 Hz), **SubPS** built-in D3D12 frame generation, opt-in 2-pass Neural Rendering controls, isolated `SARC0014` save checkpoints/backups, and hash-verified optional runtime imports.
 
-- **Licence:** GNU General Public License v3.0 or later (`LICENSE`). Upstream Tequila notices and docs are kept in `UPSTREAM-README.md` and `UPSTREAM-CHANGELOG.md`; bundled font licences are in `src/fonts/OFL.txt`.
-- **Attribution:** Derived from [Tequila](https://github.com/recompdev/tequila) (GPL-3.0), which builds on [VODKA](https://github.com/skuza-oss/vodka) / larp community work. Sub-Box is not affiliated with Rockstar Games or Take-Two Interactive.
-- **No game files, runtime DLLs, shader packs or proprietary binaries are included.** The launcher downloads or imports verified runtime components separately from their official sources; vendor components under their own licences are never bundled.
+- **License:** GNU General Public License v3.0 or later ([LICENSE](LICENSE)). Upstream Tequila notices and docs are kept in `UPSTREAM-README.md` and `UPSTREAM-CHANGELOG.md`; bundled font licenses are in `src/fonts/OFL.txt`.
+- **Attribution:** Derived from **[recompdev/tequila](https://github.com/recompdev/tequila)** (GPL-3.0-or-later), which builds on **[skuza-oss/vodka](https://github.com/skuza-oss/vodka)** and the larp community. SubPS frame generation adapts **[DosukaSOL/PushFPS-Native](https://github.com/DosukaSOL/PushFPS-Native)** v1.3.0 (GPL-3.0). Sub-Box is not affiliated with Rockstar Games or Take-Two Interactive.
+- **No game files, saves, shader packs, or proprietary NVIDIA/AMD/Intel runtime DLLs are bundled.** All third-party runtime components remain outside this repository and are imported or downloaded on demand with pinned SHA-256 verification.
 
 ## Stack decision
 
