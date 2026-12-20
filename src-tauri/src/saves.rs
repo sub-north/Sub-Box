@@ -20,6 +20,7 @@ use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::{Component, Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -32,6 +33,7 @@ use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 use crate::{Launcher, Reply, config::Config, reply};
 
 pub const TITLE: &str = "7952987A";
+pub const SANDBOX_SLOT: &str = "SARC0014";
 const CHECKPOINTS_DIR: &str = "save-checkpoints";
 const EXPORTS_DIR: &str = "save-profiles";
 const META_FILE: &str = "checkpoint.json";
@@ -889,8 +891,8 @@ pub async fn create_save_checkpoint(
 
 #[tauri::command]
 pub async fn restore_save_checkpoint(state: State<'_, Launcher>, config: Config, id: String) -> Reply<RestoreOutcome> {
-    if state.runner.busy() {
-        return Err("Stop the game before restoring saves".into());
+    if state.runner.busy() || state.save_editor_detached.load(Ordering::Acquire) {
+        return Err("Stop the game or reconnect save writes before restoring saves".into());
     }
     let base = state.base.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -1133,6 +1135,236 @@ pub fn discover_save_locations(data_dir: &Path, runtime_dir: Option<&Path>) -> S
 #[tauri::command]
 pub fn audit_save_isolation(config: Config) -> Reply<SaveIsolationAudit> {
     reply(Ok(audit_save_isolation_core(&config.paths.data_dir)))
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxSlotStatus {
+    pub slot: String,
+    pub path: PathBuf,
+    pub exists: bool,
+    pub file_count: u64,
+    pub size_bytes: u64,
+    pub last_modified: Option<u64>,
+    pub save_editor_available: bool,
+    pub save_editor_path: Option<PathBuf>,
+    pub detached: bool,
+    pub game_running: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxSlotOutcome {
+    pub checkpoint: Option<SaveCheckpoint>,
+    pub sandbox: SandboxSlotStatus,
+    pub state: SaveState,
+}
+
+/// Checks whether the save editor is detached manually or automatically because the game is running.
+pub fn is_save_editor_detached(detached_flag: &AtomicBool, game_running: bool) -> bool {
+    detached_flag.load(Ordering::Acquire) || game_running
+}
+
+/// Sets the manual detach flag for the save editor.
+pub fn detach_save_editor(detached_flag: &AtomicBool, detached: bool) -> bool {
+    detached_flag.store(detached, Ordering::Release);
+    detached
+}
+
+fn find_save_garage_path() -> Option<PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd);
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        roots.push(dir.to_owned());
+    }
+    for root in roots {
+        for ancestor in root.ancestors().take(6) {
+            for rel in ["workspaces/mod-vault/save-garage", "mod-vault/save-garage", "save-garage"] {
+                let candidate = ancestor.join(rel);
+                if candidate.is_dir() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+pub fn is_subzki_running() -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::process::Command::new("tasklist")
+        .args(["/FI", "IMAGENAME eq subzki.exe", "/NH"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()
+        .is_some_and(|out| String::from_utf8_lossy(&out.stdout).to_ascii_lowercase().contains("subzki.exe"))
+}
+
+#[cfg(not(windows))]
+pub fn is_subzki_running() -> bool {
+    false
+}
+
+fn latest_modified_in_tree(root: &Path) -> Option<u64> {
+    if !root.is_dir() {
+        return None;
+    }
+    let mut out = Vec::new();
+    collect_files(root, "", &mut out).ok()?;
+    out.iter().filter_map(|(_, _, meta)| modified_secs(meta)).max()
+}
+
+pub fn sandbox_slot_status_with_flags(
+    data_dir: &Path,
+    detached: bool,
+    game_running: bool,
+) -> SandboxSlotStatus {
+    let path = if data_dir.as_os_str().is_empty() {
+        PathBuf::new()
+    } else {
+        saves_dir_for(data_dir).join(SANDBOX_SLOT)
+    };
+    let exists = !path.as_os_str().is_empty() && path.exists();
+    let (file_count, size_bytes, last_modified) = if path.is_dir() {
+        let measured = measure_tree(&path).unwrap_or_default();
+        (measured.files, measured.bytes, latest_modified_in_tree(&path))
+    } else if path.is_file() {
+        let meta = fs::metadata(&path).ok();
+        (
+            1,
+            meta.as_ref().map_or(0, |m| m.len()),
+            meta.as_ref().and_then(modified_secs),
+        )
+    } else {
+        (0, 0, None)
+    };
+    let save_editor_path = find_save_garage_path();
+    SandboxSlotStatus {
+        slot: SANDBOX_SLOT.to_owned(),
+        path,
+        exists,
+        file_count,
+        size_bytes,
+        last_modified,
+        save_editor_available: save_editor_path.is_some(),
+        save_editor_path,
+        detached,
+        game_running,
+    }
+}
+
+/// Reports whether `SARC0014` exists, its file count/size, and last modified timestamp.
+pub fn sandbox_slot_status(data_dir: &Path) -> SandboxSlotStatus {
+    sandbox_slot_status_with_flags(data_dir, false, is_subzki_running())
+}
+
+/// Creates a safe backup checkpoint first and initializes/isolates `SARC0014`
+/// without ever touching `SARC0000`–`SARC0013` or `SARC0015`.
+pub fn create_sandbox_slot_checkpoint(
+    base: &Path,
+    data_dir: &Path,
+) -> Result<(Option<SaveCheckpoint>, SandboxSlotStatus)> {
+    ensure!(!data_dir.as_os_str().is_empty(), "Set the Data Directory in Settings -> Game & Paths first");
+    let data = crate::config::writable_dir(data_dir)?;
+    let checkpoint = auto_checkpoint(
+        base,
+        &data,
+        "sandbox-pre-create",
+        "Before SARC0014 sandbox",
+    )?;
+    let saves = saves_dir_for(&data);
+    fs::create_dir_all(&saves).with_context(|| format!("Creating {}", saves.display()))?;
+    let slot_dir = saves.join(SANDBOX_SLOT);
+    fs::create_dir_all(&slot_dir).with_context(|| format!("Creating {}", slot_dir.display()))?;
+    let marker = slot_dir.join("sandbox.json");
+    if !marker.exists() {
+        let body = serde_json::json!({
+            "slot": SANDBOX_SLOT,
+            "isolated": true,
+            "createdAt": now_secs(),
+            "note": "Sub-Box sandbox slot. SARC0000-SARC0013 and SARC0015 are never modified by sandbox setup."
+        });
+        let mut bytes = serde_json::to_vec_pretty(&body)?;
+        bytes.push(b'\n');
+        crate::settings::atomic_write(&marker, &bytes)
+            .with_context(|| format!("Writing {}", marker.display()))?;
+    }
+    Ok((checkpoint, sandbox_slot_status(&data)))
+}
+
+fn create_sandbox_slot_checkpoint_guarded(
+    base: &Path,
+    data_dir: &Path,
+    detached_flag: &AtomicBool,
+    game_running: bool,
+) -> Result<(Option<SaveCheckpoint>, SandboxSlotStatus)> {
+    if is_save_editor_detached(detached_flag, game_running) {
+        bail!("Save editor is disconnected while playing; save writes are disabled.");
+    }
+    create_sandbox_slot_checkpoint(base, data_dir)
+}
+
+#[tauri::command]
+pub async fn sandbox_slot_state(state: State<'_, Launcher>, config: Config) -> Reply<SandboxSlotStatus> {
+    let manual_detached = state.save_editor_detached.load(Ordering::Acquire);
+    let runner_busy = state.runner.busy();
+    tauri::async_runtime::spawn_blocking(move || {
+        let game_running = runner_busy || is_subzki_running();
+        let detached = manual_detached || game_running;
+        reply(Ok::<_, anyhow::Error>(sandbox_slot_status_with_flags(
+            &config.paths.data_dir,
+            detached,
+            game_running,
+        )))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn create_sandbox_slot(state: State<'_, Launcher>, config: Config) -> Reply<SandboxSlotOutcome> {
+    let base = state.base.clone();
+    let detached_flag = state.save_editor_detached.clone();
+    let runner_busy = state.runner.busy();
+    tauri::async_runtime::spawn_blocking(move || {
+        let game_running = runner_busy || is_subzki_running();
+        reply((|| {
+            let (checkpoint, sandbox) = create_sandbox_slot_checkpoint_guarded(
+                &base,
+                &config.paths.data_dir,
+                &detached_flag,
+                game_running,
+            )?;
+            let state = saves_state(&base, &config.paths.data_dir);
+            Ok(SandboxSlotOutcome { checkpoint, sandbox, state })
+        })())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn set_save_editor_detached(state: State<'_, Launcher>, detached: bool) -> Reply<bool> {
+    let next = detach_save_editor(&state.save_editor_detached, detached);
+    reply(Ok(next))
+}
+
+#[tauri::command]
+pub fn open_save_editor() -> Reply<PathBuf> {
+    let Some(path) = find_save_garage_path() else {
+        return Err("save-garage not found locally (expected workspaces/mod-vault/save-garage).".into());
+    };
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer").arg(&path).spawn();
+    }
+    reply(Ok(path))
 }
 
 #[cfg(test)]
@@ -1390,5 +1622,74 @@ mod tests {
             Some(SaveStorageKind::SharedAppData)
         );
         assert!(legacy.join("legacy.dat").is_file(), "discovery must not overwrite or remove legacy saves");
+    }
+
+    #[test]
+    fn sandbox_slot_status_reports_missing_and_present() {
+        let (_temp, _base, data) = setup();
+        let missing = sandbox_slot_status_with_flags(&data, false, false);
+        assert_eq!(missing.slot, SANDBOX_SLOT);
+        assert!(!missing.exists);
+        assert_eq!(missing.file_count, 0);
+        assert_eq!(missing.size_bytes, 0);
+        assert!(missing.last_modified.is_none());
+
+        write_save(&data, SANDBOX_SLOT, b"sandbox-bytes");
+        let present = sandbox_slot_status_with_flags(&data, false, false);
+        assert!(present.exists);
+        assert_eq!(present.file_count, 1);
+        assert_eq!(present.size_bytes, 13);
+        assert!(present.last_modified.is_some());
+    }
+
+    #[test]
+    fn create_sandbox_slot_never_modifies_other_slots() {
+        let (_temp, base, data) = setup();
+        let mut protected: Vec<(String, Vec<u8>)> = Vec::new();
+        for idx in 0..=15 {
+            if idx == 14 {
+                continue;
+            }
+            let slot = format!("SARC{idx:04}");
+            let body = format!("protected-data-{idx}").into_bytes();
+            write_save(&data, &slot, &body);
+            protected.push((slot, body));
+        }
+
+        let (checkpoint, sandbox) = create_sandbox_slot_checkpoint(&base, &data).unwrap();
+        assert!(checkpoint.is_some(), "expected a pre-create safety checkpoint");
+        assert!(sandbox.exists);
+        assert_eq!(sandbox.slot, "SARC0014");
+        assert!(saves_dir_for(&data).join("SARC0014").join("sandbox.json").is_file());
+
+        for (slot, expected) in &protected {
+            assert_eq!(
+                &read_save(&data, slot),
+                expected,
+                "protected slot {slot} must never be modified"
+            );
+        }
+    }
+
+    #[test]
+    fn detach_blocks_save_editor_writes_while_active() {
+        let (_temp, base, data) = setup();
+        let flag = AtomicBool::new(false);
+        assert!(!is_save_editor_detached(&flag, false));
+
+        detach_save_editor(&flag, true);
+        assert!(is_save_editor_detached(&flag, false));
+        let err = create_sandbox_slot_checkpoint_guarded(&base, &data, &flag, false)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("disconnected"), "{err}");
+        assert!(!saves_dir_for(&data).join(SANDBOX_SLOT).exists());
+
+        detach_save_editor(&flag, false);
+        assert!(is_save_editor_detached(&flag, true), "running game must auto-detach");
+        let err_running = create_sandbox_slot_checkpoint_guarded(&base, &data, &flag, true)
+            .unwrap_err()
+            .to_string();
+        assert!(err_running.contains("disconnected"), "{err_running}");
     }
 }

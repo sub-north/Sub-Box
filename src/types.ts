@@ -599,6 +599,25 @@ export interface ImportSaveOutcome {
   state: SaveState
 }
 
+export interface SandboxSlotStatus {
+  slot: string
+  path: string
+  exists: boolean
+  fileCount: number
+  sizeBytes: number
+  lastModified: number | null
+  saveEditorAvailable: boolean
+  saveEditorPath: string | null
+  detached: boolean
+  gameRunning: boolean
+}
+
+export interface SandboxSlotOutcome {
+  checkpoint: SaveCheckpoint | null
+  sandbox: SandboxSlotStatus
+  state: SaveState
+}
+
 /* Save Studio: live save slots and native Save Editor (src-tauri/src/save_studio.rs) */
 export type SaveSlotKind = 'manual' | 'autosave' | 'player' | 'settings' | 'other'
 

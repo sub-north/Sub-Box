@@ -86,6 +86,8 @@ import type {
   SaveSlotDetail,
   SaveSlotRow,
   SaveState,
+  SandboxSlotOutcome,
+  SandboxSlotStatus,
   Definition,
   Hardware,
   LaunchOptions,
@@ -225,6 +227,8 @@ let capabilityBusy = false
 let backupState: SaveState | undefined
 let backupError: string | undefined
 let backupBusy = false
+let sandboxSlot: SandboxSlotStatus | undefined
+let sandboxBusy = false
 let saveIsolationAudit: SaveIsolationAudit | undefined
 let saveIsolationBusy = false
 let backupLabel = ''
@@ -4281,6 +4285,11 @@ async function refreshBackupState(rerender = true): Promise<void> {
     if (request !== backupRequest) return
     backupState = next
     backupError = undefined
+    try {
+      sandboxSlot = await invoke<SandboxSlotStatus>('sandbox_slot_state', { config })
+    } catch {
+      // Keep previous sandbox status if backend check fails transiently.
+    }
   } catch (error) {
     if (request !== backupRequest) return
     backupError = String(error)
@@ -5840,6 +5849,49 @@ function renderSetupRow(check: SetupCheck): string {
     </article>`
 }
 
+function renderSandboxSlotCard(): string {
+  const s = sandboxSlot
+  const detached = Boolean(s?.detached || s?.gameRunning || isBusyProcess() || runtimeBusy)
+  const statusDot = s?.exists ? 'ok' : 'warn'
+  const statusText = !s
+    ? 'Checking SARC0014…'
+    : s.exists
+      ? `Ready · ${s.fileCount} file${s.fileCount === 1 ? '' : 's'} · ${formatBytes(s.sizeBytes)}${s.lastModified ? ` · updated ${new Date(s.lastModified * 1000).toLocaleString()}` : ''}`
+      : 'Not created yet — click Create / Backup to initialize safely'
+  const editorHint = s?.saveEditorAvailable
+    ? `Local save-garage detected`
+    : 'save-garage not found locally (workspaces/mod-vault/save-garage)'
+  return `
+    <section class="card" aria-label="SARC0014 Sandbox Slot">
+      <div class="runtimes-header-bar">
+        <div class="runtimes-summary">
+          <div class="runtimes-summary-top">
+            <span class="dot ${statusDot}"></span>
+            <span class="card-title">SARC0014 Sandbox Slot</span>
+            ${detached ? '<span class="runtime-tag">Disconnected</span>' : '<span class="runtime-tag">Writable</span>'}
+          </div>
+          <div class="runtimes-dir">
+            <span class="runtimes-dir-text">${esc(statusText)}. SARC0000–SARC0013 and SARC0015 are never modified.</span>
+          </div>
+          <div class="runtimes-dir">
+            <span class="runtimes-dir-text">${esc(editorHint)}${s?.gameRunning ? ' · Game running (writes locked).' : ''}</span>
+          </div>
+        </div>
+        <div class="runtimes-top-actions">
+          <button type="button" class="btn sm primary" data-action="saves-sandbox-create"${sandboxBusy || detached ? ' disabled' : ''}>
+            ${icons.save}<span>Create / Backup</span>
+          </button>
+          <button type="button" class="btn sm" data-action="saves-sandbox-editor"${sandboxBusy ? ' disabled' : ''}>
+            ${icons.folder}<span>Open Save Editor</span>
+          </button>
+          <button type="button" class="btn sm${detached ? ' primary' : ''}" data-action="saves-sandbox-detach"${sandboxBusy || s?.gameRunning ? ' disabled' : ''}>
+            <span>${detached ? 'Reconnect writes' : 'Disconnect while playing'}</span>
+          </button>
+        </div>
+      </div>
+    </section>`
+}
+
 function renderSaves(): string {
   if (!config.paths.dataDir) return ''
   const list = saveSources ?? []
@@ -5879,7 +5931,8 @@ function renderSaves(): string {
         <button type="button" class="btn sm" data-action="saves-browse">${icons.folder}<span>Pick folder</span></button>
       </div>
     </section>
-    <section class="card" aria-label="LarpCity saves">${rows}</section>`
+    <section class="card" aria-label="LarpCity saves">${rows}</section>
+    ${renderSandboxSlotCard()}`
 }
 
 function renderVodkaMigration(): string {
@@ -6590,6 +6643,61 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       } finally {
         saveIsolationBusy = false
         if (tab === 'Setup' || tab === 'Saves') renderPane()
+      }
+      break
+    }
+    case 'saves-sandbox-create': {
+      if (sandboxBusy) break
+      if (sandboxSlot?.detached || sandboxSlot?.gameRunning || isBusyProcess() || runtimeBusy) {
+        setNotice('Disconnect while playing is active or game is running; save writes are locked.', true)
+        break
+      }
+      sandboxBusy = true
+      if (tab === 'Saves') renderPane()
+      try {
+        const outcome = await invoke<SandboxSlotOutcome>('create_sandbox_slot', { config })
+        sandboxSlot = outcome.sandbox
+        backupState = outcome.state
+        setNotice(
+          outcome.checkpoint
+            ? `Backed up saves (${outcome.checkpoint.id}) and initialized SARC0014 sandbox slot.`
+            : 'SARC0014 sandbox slot is ready (existing saves unchanged since last checkpoint).',
+        )
+      } catch (error) {
+        setNotice(error, true)
+      } finally {
+        sandboxBusy = false
+        if (tab === 'Saves') renderPane()
+      }
+      break
+    }
+    case 'saves-sandbox-editor': {
+      if (sandboxBusy) break
+      try {
+        const editorPath = await invoke<string>('open_save_editor')
+        setNotice(`Opened save-garage at ${editorPath}.`)
+      } catch (error) {
+        setNotice(error, true)
+      }
+      break
+    }
+    case 'saves-sandbox-detach': {
+      if (sandboxBusy) break
+      sandboxBusy = true
+      const nextDetached = !sandboxSlot?.detached
+      try {
+        await invoke<boolean>('set_save_editor_detached', { detached: nextDetached })
+        sandboxSlot = await invoke<SandboxSlotStatus>('sandbox_slot_state', { config })
+        setNotice(
+          nextDetached
+            ? 'Save editor disconnected while playing; save writes are locked.'
+            : 'Save editor reconnected for SARC0014 sandbox writes.',
+        )
+      } catch (error) {
+        setNotice(error, true)
+      } finally {
+        sandboxBusy = false
+        if (tab === 'Saves') renderPane()
       }
       break
     }

@@ -39,6 +39,7 @@ struct Launcher {
     operations: Arc<Mutex<()>>,
     settings_io: Arc<Mutex<()>>,
     pub(crate) runner: process::Runner,
+    pub(crate) save_editor_detached: Arc<std::sync::atomic::AtomicBool>,
 }
 
 type Reply<T> = std::result::Result<T, String>;
@@ -489,6 +490,7 @@ fn main() {
                 operations: Arc::default(),
                 settings_io: Arc::default(),
                 runner: process::Runner::default(),
+                save_editor_detached: Arc::default(),
             });
             let window = &app.config().app.windows[0];
             let win = tauri::WebviewWindowBuilder::from_config(app, window)?
@@ -567,6 +569,10 @@ fn main() {
             saves::export_save_profile,
             saves::import_save_profile,
             saves::audit_save_isolation,
+            saves::sandbox_slot_state,
+            saves::create_sandbox_slot,
+            saves::set_save_editor_detached,
+            saves::open_save_editor,
             save_studio::save_slots_state,
             save_studio::save_editor_key_status,
             save_studio::save_editor_import_keys,
