@@ -147,6 +147,7 @@ const TITLE_CASE: Values = {
   dlss: 'DLSS',
   fsr: 'FSR',
   xess: 'XeSS',
+  subps: 'SubPS (Native)',
   rcas: 'RCAS',
   cas: 'CAS',
   off: 'Off',
@@ -450,6 +451,32 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   if (key === 'neural_rendering_scale' && settingValue('neural_rendering') !== 'on') {
     return { disabled: true, offHint: 'Turn on Neural Rendering to change its resolution.' }
   }
+  if (key === 'neural_rendering_passes' && settingValue('neural_rendering') !== 'on') {
+    return { disabled: true, offHint: 'Turn on Neural Rendering to configure 2-pass evaluation (experimental scaffold).' }
+  }
+  if (key === 'neural_rendering_pass2_scale') {
+    if (settingValue('neural_rendering') !== 'on') {
+      return { disabled: true, offHint: 'Turn on Neural Rendering to change Pass 2 scale.' }
+    }
+    if (settingValue('neural_rendering_passes') !== '2') {
+      return { disabled: true, offHint: 'Set Neural Rendering passes to 2 to adjust Pass 2 scale.' }
+    }
+  }
+  if (key === 'neural_rendering_borrow') {
+    if (settingValue('neural_rendering') !== 'on') {
+      return { disabled: true, offHint: 'Turn on Neural Rendering to use pass borrowing (experimental scaffold).' }
+    }
+    if (settingValue('neural_rendering_passes') !== '2') {
+      return { disabled: true, offHint: 'Set Neural Rendering passes to 2 to enable pass borrowing (experimental scaffold).' }
+    }
+    const p1 = settingValue('neural_rendering_scale')
+    const p2 = settingValue('neural_rendering_pass2_scale')
+    const p1Norm = p1 === 'default' ? '100%' : p1
+    const p2Norm = p2 === 'default' ? '100%' : p2
+    if (p1Norm !== p2Norm) {
+      return { disabled: true, offHint: 'Auto-off: Pass 1 and Pass 2 scales differ.' }
+    }
+  }
   if (key === 'frame_warp_reach' && settingValue('frame_warp') !== 'on') {
     return { disabled: true, offHint: 'Turn on Frame Warp to adjust its reach.' }
   }
@@ -468,10 +495,11 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     }
   }
   if (key === 'frame_generator') {
-    if (fgOff) return { disabled: true, offHint: 'Turn on Frame Generation above to choose DLSS, FSR, or XeSS.' }
+    if (fgOff) return { disabled: true, offHint: 'Turn on Frame Generation above to choose SubPS (Native), DLSS, FSR, or XeSS.' }
   }
   if (key === 'useMfgUnlocker') {
     if (fgOff) return { disabled: true, offHint: 'Turn on Frame Generation above to use MFG-Unlocker.' }
+    if (gen === 'subps') return { disabled: true, offHint: 'Not needed with SubPS Native Frame Generation.' }
     if (gen === 'fsr' || gen === 'xess') return { disabled: true, offHint: 'Only used with DLSS Frame Generation.' }
   }
   return { disabled: false }
@@ -1331,7 +1359,21 @@ function renderMfgBannerOnPlay(): string {
   const fgVal = settingValue('frame_generation')
   const fgActive = fgVal !== 'default' && fgVal !== 'off'
   const genVal = settingValue('frame_generator')
-  const usingDlssFg = fgActive && genVal !== 'fsr' && genVal !== 'xess'
+  const usingSubpsFg = fgActive && genVal === 'subps'
+  const usingDlssFg = fgActive && genVal !== 'fsr' && genVal !== 'xess' && genVal !== 'subps'
+
+  if (usingSubpsFg) {
+    return `
+      <div class="mfg-inline-bar">
+        <div class="mfg-inline-info">
+          <span class="dot ok"></span>
+          <span>
+            <strong>SubPS Native D3D12 Frame Gen</strong>
+            <span class="mfg-inline-sub">Active (<code>subps</code>) · toggle strip with <code>,</code> · no MFG-Unlocker needed · DLSS/FSR/XeSS still selectable</span>
+          </span>
+        </div>
+      </div>`
+  }
 
   if (!stack.checked) return ''
 
@@ -1446,11 +1488,13 @@ function renderQuickGraphicsInner(): string {
       )}
       ${row(
         'Frame generation',
-        !fgOff && gen === 'xess' && !isIntelGpu()
-          ? 'Intel XeSS runs at 2× on NVIDIA/AMD (3×/4× require Intel Arc).'
-          : !fgOff && gen === 'fsr'
-            ? 'AMD FSR inserts 1 generated frame (2×) on any GPU.'
-            : 'Inserts generated frames between rendered ones.',
+        !fgOff && gen === 'subps'
+          ? 'SubPS Native D3D12 Frame Gen (strip toggle: ,; no MFG-Unlocker needed).'
+          : !fgOff && gen === 'xess' && !isIntelGpu()
+            ? 'Intel XeSS runs at 2× on NVIDIA/AMD (3×/4× require Intel Arc).'
+            : !fgOff && gen === 'fsr'
+              ? 'AMD FSR inserts 1 generated frame (2×) on any GPU.'
+              : 'Inserts generated frames between rendered ones. SubPS (Native) needs no MFG-Unlocker.',
         renderSegmentedHtml('setting', 'frame_generation', fg, frameGenerationOptions()) +
           renderSegmentedHtml('setting', 'frame_generator', gen, segmentedTitleControls.frame_generator, fgOff),
       )}
@@ -1923,7 +1967,7 @@ function renderUpscalingCallout(): string {
       <div class="callout-body">
         <span class="callout-icon">${icons.spark}</span>
         <p class="callout-text">
-          <strong>Native DLSS Frame Gen (RTX 20/30/40/50):</strong> Built-in <strong>MFG-Unlocker v1.7.3</strong> unlocks NVIDIA Streamline DLSS Frame Generation (2×–4×) + Reflex with far cleaner image quality than FSR Frame Gen.
+          <strong>SubPS Native D3D12 Frame Gen (<code>subps</code>):</strong> Built-in native D3D12 frame generation — toggle the live strip with <code>,</code>, no <code>MFGUnlocker</code> needed. DLSS, FSR, and XeSS remain selectable.
         </p>
       </div>
       <div class="callout-actions">

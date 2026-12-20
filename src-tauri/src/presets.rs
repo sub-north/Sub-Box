@@ -946,4 +946,18 @@ mod tests {
         assert_eq!(target.resolution, "1920x1080");
         assert!(!target.ultrawide);
     }
+
+    #[test]
+    fn subps_and_two_pass_nr_settings_validate_against_synced_schema() {
+        let valid = setting_map(&[
+            ("frame_generator", "subps"),
+            ("neural_rendering_passes", "2"),
+            ("neural_rendering_pass2_scale", "50%"),
+            ("neural_rendering_borrow", "1/8"),
+        ]);
+        validate_preset_settings(&valid).expect("subps and 2-pass NR values should validate");
+
+        let invalid = setting_map(&[("neural_rendering_passes", "3")]);
+        assert!(validate_preset_settings(&invalid).is_err());
+    }
 }

@@ -55,6 +55,15 @@ pub enum Target {
     /// The size its model works at, each side as a part of the picture's
     /// (`larp_gpu::dlss::nr::ask_scale`): 1, 0.75, 0.5 or 0.25.
     NeuralRenderingScale,
+    /// Number of neural rendering passes (`larp_gpu::dlss::nr::ask_passes`):
+    /// 1 (default) or 2.
+    NeuralRenderingPasses,
+    /// Pass 2 independent working scale (`larp_gpu::dlss::nr::ask_pass2_scale`):
+    /// 1, 0.75, 0.5 or 0.25. Pass borrowing is auto-disabled when scales differ.
+    NeuralRenderingPass2Scale,
+    /// Pass borrowing cut depth (`larp_gpu::dlss::nr::ask_borrow`):
+    /// 0 off, 1 transformer, 2 1/32, 3 1/16, 4 1/8, 5 1/4, 6 1/2.
+    NeuralRenderingBorrow,
     /// The pictures frame generation makes to each of the title's frames
     /// (`larp_gpu::dlssfg`): 0 none, 1 to 3.
     FrameGeneration,
@@ -115,6 +124,9 @@ impl Target {
             Target::RayReconstruction => Some("off"),
             Target::NeuralRendering => Some("off"),
             Target::NeuralRenderingScale => Some("100%"),
+            Target::NeuralRenderingPasses => Some("1"),
+            Target::NeuralRenderingPass2Scale => Some("100%"),
+            Target::NeuralRenderingBorrow => Some("off"),
             Target::Sharpener => Some("rcas"),
             Target::Reflex => Some("on"),
             Target::FrameWarp => Some("off"),
@@ -149,6 +161,9 @@ impl Target {
             | Target::RayReconstruction
             | Target::NeuralRendering
             | Target::NeuralRenderingScale
+            | Target::NeuralRenderingPasses
+            | Target::NeuralRenderingPass2Scale
+            | Target::NeuralRenderingBorrow
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
@@ -655,9 +670,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generator",
         page: Page::Picture,
         label: "Frame generator",
-        about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation (Streamline; RTX 40/50 or MFG-Unlocker), AMD FSR (2x on any card), or Intel XeSS (2x on NVIDIA/AMD, 2x-4x on Intel Arc; libxess_fg.dll + libxell.dll in xess\\ beside vodka.exe; takes effect on restart).",
+        about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation (Streamline; RTX 40/50 or MFG-Unlocker), AMD FSR (2x on any card), Intel XeSS (2x on NVIDIA/AMD, 2x-4x on Intel Arc; libxess_fg.dll + libxell.dll in xess\\ beside vodka.exe; takes effect on restart), or built-in SubPS native D3D12 frame generation.",
         target: Target::FrameGenerator,
-        choices: &[c("dlss", 1.0), c("fsr", 2.0), c("xess", 3.0)],
+        choices: &[c("dlss", 1.0), c("fsr", 2.0), c("xess", 3.0), c("subps", 4.0)],
         when: When::Now,
         env: Some("LARP_FRAME_GENERATOR"),
     },
@@ -670,6 +685,44 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("off", 0.0), c("on", 1.0), c("boost", 2.0)],
         when: When::Now,
         env: Some("LARP_REFLEX"),
+    },
+    Setting {
+        key: "neural_rendering_passes",
+        page: Page::Picture,
+        label: "Neural Rendering passes",
+        about: "1 = standard single pass. 2 = experimental two-pass evaluation (higher GPU cost; allocates a second feature and output texture).",
+        target: Target::NeuralRenderingPasses,
+        choices: &[c("1", 1.0), c("2", 2.0)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "neural_rendering_pass2_scale",
+        page: Page::Picture,
+        label: "Neural Rendering Pass 2 scale",
+        about: "Independent Pass 2 working resolution. Pass borrowing auto-disables when Pass 1 and Pass 2 scales differ.",
+        target: Target::NeuralRenderingPass2Scale,
+        choices: &[c("100%", 1.0), c("75%", 0.75), c("50%", 0.5), c("25%", 0.25)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "neural_rendering_borrow",
+        page: Page::Picture,
+        label: "Neural Rendering pass borrow",
+        about: "Experimental 2-pass shortcut for pinned openNR 310.9.16. Reuses Pass 1 inner blocks when sizes match; falls back to full eval on mismatch.",
+        target: Target::NeuralRenderingBorrow,
+        choices: &[
+            c("off", 0.0),
+            c("transformer", 1.0),
+            c("1/32", 2.0),
+            c("1/16", 3.0),
+            c("1/8", 4.0),
+            c("1/4", 5.0),
+            c("1/2", 6.0),
+        ],
+        when: When::Now,
+        env: None,
     },
     Setting {
         key: "frame_warp",
@@ -1114,6 +1167,21 @@ mod tests {
         assert_eq!(def.target, Target::NeuralRenderingScale);
         assert_eq!(def.target.layer_default(), Some("100%"));
         assert_eq!(def.choices, &[c("100%", 1.0), c("75%", 0.75), c("50%", 0.5), c("25%", 0.25)]);
+
+        let passes = SETTINGS.iter().find(|s| s.key == "neural_rendering_passes").unwrap();
+        assert_eq!(passes.target, Target::NeuralRenderingPasses);
+        assert_eq!(passes.target.layer_default(), Some("1"));
+        assert_eq!(passes.choices, &[c("1", 1.0), c("2", 2.0)]);
+
+        let p2_scale = SETTINGS.iter().find(|s| s.key == "neural_rendering_pass2_scale").unwrap();
+        assert_eq!(p2_scale.target, Target::NeuralRenderingPass2Scale);
+        assert_eq!(p2_scale.target.layer_default(), Some("100%"));
+        assert_eq!(p2_scale.choices, &[c("100%", 1.0), c("75%", 0.75), c("50%", 0.5), c("25%", 0.25)]);
+
+        let borrow = SETTINGS.iter().find(|s| s.key == "neural_rendering_borrow").unwrap();
+        assert_eq!(borrow.target, Target::NeuralRenderingBorrow);
+        assert_eq!(borrow.target.layer_default(), Some("off"));
+        assert_eq!(borrow.choices.len(), 7);
     }
 
     #[test]
