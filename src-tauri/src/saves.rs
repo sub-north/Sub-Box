@@ -1191,6 +1191,19 @@ fn find_save_garage_path() -> Option<PathBuf> {
             }
         }
     }
+    let known_dir = PathBuf::from(r"C:\Users\G4mer\Documents\..sub-box\workspaces\mod-vault\save-garage");
+    if known_dir.is_dir() {
+        return Some(known_dir);
+    }
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        let exe = PathBuf::from(local_app_data)
+            .join("Programs")
+            .join("Save Garage")
+            .join("Save Garage.exe");
+        if exe.is_file() {
+            return Some(exe);
+        }
+    }
     None
 }
 
@@ -1362,7 +1375,11 @@ pub fn open_save_editor() -> Reply<PathBuf> {
     };
     #[cfg(windows)]
     {
-        let _ = std::process::Command::new("explorer").arg(&path).spawn();
+        if path.is_file() {
+            let _ = std::process::Command::new(&path).spawn();
+        } else {
+            let _ = std::process::Command::new("explorer").arg(&path).spawn();
+        }
     }
     reply(Ok(path))
 }

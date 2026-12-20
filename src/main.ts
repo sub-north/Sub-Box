@@ -4757,6 +4757,7 @@ function renderSaveStudio(): string {
           : ''
       }
       <section class="card" aria-label="Save slots">${overview}</section>
+      ${renderSandboxSlotCard()}
       ${renderSaveEditorCard()}
       ${renderSaveBackups({ embedded: true })}
     </div>`
@@ -5931,8 +5932,7 @@ function renderSaves(): string {
         <button type="button" class="btn sm" data-action="saves-browse">${icons.folder}<span>Pick folder</span></button>
       </div>
     </section>
-    <section class="card" aria-label="LarpCity saves">${rows}</section>
-    ${renderSandboxSlotCard()}`
+    <section class="card" aria-label="LarpCity saves">${rows}</section>`
 }
 
 function renderVodkaMigration(): string {
@@ -6123,7 +6123,6 @@ function renderSetup(): string {
       ${renderAdapterDriversCard()}
       ${renderVodkaMigration()}
       ${renderSaves()}
-      ${renderSaveBackups()}
       ${renderAboutCard()}
     </div>`
 }

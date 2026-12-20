@@ -485,8 +485,8 @@ const PACKAGES: &[Package] = &[
     },
     Package {
         id: PUSH_FPS_ID,
-        title: "PushFPS Native 1.3.0",
-        detail: "Frame generation, native HDR and live settings layer (dxgi.dll).",
+        title: "PushFPS Native 1.3.0 (legacy proxy)",
+        detail: "Built into subzki.exe (SubPS). Optional legacy dxgi.dll proxy for older standalone builds only.",
         folder: "",
         source: Source::Files {
             base: "https://github.com/DosukaSOL/PushFPS-Native/releases/download/v1.3.0",
@@ -614,11 +614,12 @@ fn meta_for(id: &str) -> Meta {
             ..meta_base("shaders", "info")
         },
         PUSH_FPS_ID => Meta {
+            optional: true,
             licence: "GNU GPL-3.0 (PushFPS Native)",
-            redistribution: "Official GitHub release download; not bundled in the launcher source",
+            redistribution: "Built into subzki.exe (SubPS); optional legacy GitHub release download",
             links: LINKS_PUSHFPS,
-            note: Some("Native PushFPS layer included in all builds and the launcher: frame generation, native HDR and a live Ctrl+Shift+N settings menu (dxgi.dll beside the runtime exe). Single-player without anti-cheat only."),
-            location: Some("dxgi.dll beside the runtime exe"),
+            note: Some("Built into subzki.exe (SubPS). The standalone dxgi.dll proxy is optional and only needed for legacy builds without SubPS. Single-player without anti-cheat only."),
+            location: Some("Built into subzki.exe (SubPS) / optional dxgi.dll"),
             ..meta_base("framegen", "download")
         },
         _ => meta_base("core", "download"),
@@ -2174,7 +2175,7 @@ mod tests {
                 .iter()
                 .filter(|item| item.action == "download" && !item.optional)
                 .count(),
-            10
+            9
         );
         for id in ["dlss-nr", "dlss-latewarp", "shader-pack", "bcpack"] {
             assert!(ids.contains(&id), "{id}");
@@ -2374,7 +2375,7 @@ mod tests {
                 .iter()
                 .filter(|item| item.action == "download" && !item.optional)
                 .count(),
-            10
+            9
         );
     }
 
