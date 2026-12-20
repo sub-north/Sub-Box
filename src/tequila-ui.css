@@ -821,6 +821,10 @@
 }
 
 .teq-shell .runtime-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
   padding: 16px 20px;
   margin-bottom: 10px;
   border-radius: var(--teq-card-radius);
@@ -828,6 +832,17 @@
   background: var(--teq-glass-bg);
   backdrop-filter: blur(12px);
   transition: border-color 140ms var(--ease), background 140ms var(--ease);
+}
+
+.teq-shell .runtime-info {
+  width: 100%;
+  min-width: 0;
+}
+
+.teq-shell .runtime-actions {
+  width: 100%;
+  justify-content: flex-start;
+  flex-wrap: wrap;
 }
 
 .teq-shell .runtime-row:hover {
