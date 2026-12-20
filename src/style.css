@@ -2095,11 +2095,12 @@ dd {
 }
 
 .runtime-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   gap: 12px 18px;
   padding: 16px 18px;
   align-items: center;
+  justify-content: space-between;
   border-top: 1px solid var(--border);
 }
 
@@ -2108,6 +2109,7 @@ dd {
 }
 
 .runtime-info {
+  flex: 1 1 320px;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -2157,6 +2159,7 @@ dd {
 }
 
 .runtime-actions {
+  flex: 0 1 auto;
   display: flex;
   align-items: center;
   gap: 7px;
