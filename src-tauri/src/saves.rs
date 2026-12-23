@@ -1191,9 +1191,16 @@ fn find_save_garage_path() -> Option<PathBuf> {
             }
         }
     }
-    let known_dir = PathBuf::from(r"C:\Users\G4mer\Documents\..sub-box\workspaces\mod-vault\save-garage");
-    if known_dir.is_dir() {
-        return Some(known_dir);
+    if let Some(user_profile) = std::env::var_os("USERPROFILE") {
+        let known_dir = PathBuf::from(user_profile)
+            .join("Documents")
+            .join("..sub-box")
+            .join("workspaces")
+            .join("mod-vault")
+            .join("save-garage");
+        if known_dir.is_dir() {
+            return Some(known_dir);
+        }
     }
     if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
         let exe = PathBuf::from(local_app_data)
