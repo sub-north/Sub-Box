@@ -56,7 +56,9 @@ impl PresetLaunch {
     pub fn apply_to(&self, launch: &mut LaunchOptions) {
         let defaults = LaunchOptions::default();
         launch.console = self.console.clone().unwrap_or(defaults.console);
-        launch.dlss_preset = self.dlss_preset.clone().unwrap_or(defaults.dlss_preset);
+        if let Some(dlss_preset) = &self.dlss_preset {
+            launch.dlss_preset = dlss_preset.clone();
+        }
         launch.rt = self.rt.clone().unwrap_or(defaults.rt);
         launch.perf_overlay = self.perf_overlay.unwrap_or(defaults.perf_overlay);
         launch.vsync = self.vsync.unwrap_or(defaults.vsync);
@@ -218,7 +220,8 @@ fn launch(
 ) -> PresetLaunch {
     PresetLaunch {
         console: Some(console.to_owned()),
-        dlss_preset: Some("default".to_owned()),
+        // Leave the player's explicit DLSS model preset (e.g. K) intact on preset apply.
+        dlss_preset: None,
         rt: Some("hardware".to_owned()),
         perf_overlay: Some(true),
         vsync: Some(false),
@@ -906,6 +909,21 @@ mod tests {
         let stored = reloaded.presets.overrides.get("custom").unwrap();
         assert_eq!(stored.launch.console.as_deref(), Some("series-s"));
         assert_eq!(stored.settings.len(), MANAGED_SETTING_KEYS.len());
+    }
+
+    #[test]
+    fn builtin_preset_apply_preserves_explicit_dlss_preset_k_unless_overridden() {
+        let preset = builtin_presets().into_iter().find(|p| p.id == "subzki-quality").unwrap();
+        let mut launch = LaunchOptions::default();
+        launch.dlss_preset = "K".into();
+        preset.launch.apply_to(&mut launch);
+        assert_eq!(launch.dlss_preset, "K");
+        preset.validate().unwrap();
+
+        let mut explicit = preset.launch.clone();
+        explicit.dlss_preset = Some("default".to_owned());
+        explicit.apply_to(&mut launch);
+        assert_eq!(launch.dlss_preset, "default");
     }
 
     #[test]

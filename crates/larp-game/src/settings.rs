@@ -72,6 +72,10 @@ pub enum Target {
     /// The levels below the title's choice every streamed texture is asked
     /// for (`larp_gpu::cardmem` `ask_texture_drop`): 0 to 2.
     TextureDetail,
+    /// How much of the title's upscaler LOD bias its material textures use.
+    TextureSharpness,
+    /// Whether anisotropic samplers filter at 16x.
+    AnisotropicFiltering,
     /// The title's first-person camera: 0 off, 1 on.
     FirstPerson,
     /// Horizontal field of view in whole degrees at 16:9. Default leaves the camera alone.
@@ -100,6 +104,8 @@ pub enum Target {
     TrafficDensity,
     /// F9 performance overlay size relative to the monitor's text scale.
     PanelScale,
+    /// F9 performance overlay background opacity (how much of the game shows through).
+    PanelOpacity,
     /// Live override of the launcher rain fix. Default follows LARP_RAIN_FIX.
     RainFix,
     /// When the performance advisor shows alerts or its limiter bar
@@ -134,6 +140,8 @@ impl Target {
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
             Target::TextureDetail => Some("full"),
+            Target::TextureSharpness => Some("sharp"),
+            Target::AnisotropicFiltering => Some("on"),
             Target::FirstPerson => Some("off"),
             Target::FirstPersonFov => Some("game"),
             Target::ScreenEffect(_) => Some("on"),
@@ -143,6 +151,7 @@ impl Target {
             Target::RainFix => Some("launcher"),
             Target::PerfAlerts => Some("auto"),
             Target::DrawScale | Target::CrowdDensity | Target::TrafficDensity | Target::PanelScale => Some("100%"),
+            Target::PanelOpacity => Some("80%"),
         }
     }
 
@@ -167,6 +176,8 @@ impl Target {
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
+            | Target::TextureSharpness
+            | Target::AnisotropicFiltering
             | Target::FirstPerson
             | Target::FirstPersonFov
             | Target::ScreenEffect(_)
@@ -176,6 +187,7 @@ impl Target {
             | Target::CrowdDensity
             | Target::TrafficDensity
             | Target::PanelScale
+            | Target::PanelOpacity
             | Target::RainFix
             | Target::PerfAlerts => false,
         }
@@ -383,6 +395,14 @@ const DRAW_SCALE: &[Choice] = &[
     c("100%", 1.0),
     c("125%", 1.25),
     c("150%", 1.50),
+];
+const PANEL_OPACITIES: &[Choice] = &[
+    c("30%", 0.30),
+    c("50%", 0.50),
+    c("65%", 0.65),
+    c("80%", 0.80),
+    c("90%", 0.90),
+    c("100%", 1.0),
 ];
 const PANEL_SCALES: &[Choice] = &[
     c("75%", 0.75),
@@ -620,9 +640,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler_sharpener",
         page: Page::Picture,
         label: "DLSS sharpener",
-        about: "Sharpening filter used with DLSS: AMD RCAS (anti-ringing + denoise, default) or AMD CAS (contrast-adaptive micro-contrast). Switches live.",
+        about: "Sharpening filter for DLSS: AMD RCAS (default), AMD CAS or NVIDIA NIS. Switches live.",
         target: Target::Sharpener,
-        choices: &[c("rcas", 0.0), c("cas", 1.0)],
+        choices: &[c("rcas", 0.0), c("cas", 1.0), c("nis", 2.0)],
         when: When::Now,
         env: Some("LARP_SHARPENER"),
     },
@@ -753,6 +773,26 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("full", 0.0), c("1 level down", 1.0), c("2 levels down", 2.0)],
         when: When::Now,
         env: Some("LARP_TEXTURE_DETAIL"),
+    },
+    Setting {
+        key: "texture_sharpness",
+        page: Page::Picture,
+        label: "Texture sharpness",
+        about: "Sharp uses the game's own upscaler texture bias. Soft is one level softer for grating or fabric that shimmers; Off drops the bias. Applies after a restart.",
+        target: Target::TextureSharpness,
+        choices: &[c("sharp", 0.0), c("soft", 1.0), c("off", 2.0)],
+        when: When::Start("the title's samplers are made with it once, at start"),
+        env: Some("LARP_SECONDARY_MIP_BIAS"),
+    },
+    Setting {
+        key: "anisotropic_filtering",
+        page: Page::Picture,
+        label: "16x anisotropic filtering",
+        about: "Keeps roads, floors and walls sharp at low angles. Off uses the game's own anisotropy. Applies after a restart, which prepares some pipelines again.",
+        target: Target::AnisotropicFiltering,
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Start("the title's samplers and pipelines are made with it"),
+        env: Some("LARP_ANISO_16"),
     },
     Setting {
         key: "depth_of_field",
@@ -966,6 +1006,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Now,
         env: None,
+    },
+    Setting {
+        key: "panel_opacity",
+        page: Page::Picture,
+        label: "Performance overlay opacity",
+        about: "How solid the F9 overlay's background is. Lower lets more of the game show through.",
+        target: Target::PanelOpacity,
+        choices: PANEL_OPACITIES,
+        when: When::Now,
+        env: Some("LARP_PANEL_OPACITY"),
     },
     Setting {
         key: "panel_scale",
